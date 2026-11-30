@@ -562,7 +562,7 @@ func (s *Service) info(ctx context.Context, issuer did.DID, args *s3bkt.InfoArgu
 		permissions = eff
 	}
 
-	proofSet, blocks, err := delegationstore.GrantChains(ctx, s.delegations, args.AccessKey, b.ID)
+	proofSet, blocks, err := delegationstore.ProofChainsOver(ctx, s.delegations, args.AccessKey, b.ID)
 	if err != nil {
 		return nil, nil, err
 	}

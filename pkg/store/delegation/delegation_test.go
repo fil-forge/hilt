@@ -505,6 +505,31 @@ func TestPutStatement(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrInvalidArgument)
 }
 
+// ProofChainsOver keys each chain by the delegation it ends in, also when two of
+// the key's delegations cover one command, so that the chain looked up for
+// one ends in the other.
+func TestProofChainsOverKeysEachChainByItsEnd(t *testing.T) {
+	s := makeStore(t)
+	bucket, tenant := testutil.RandomIssuer(t), testutil.RandomIssuer(t)
+	key := testutil.RandomDID(t)
+	root := makeDelegation(t, bucket, tenant.DID(), bucket.DID(), command.MustParse("/"))
+	// Two grants of one command: the chain looked up for each ends in
+	// whichever the lookup finds, the same one both times.
+	first := makeDelegation(t, tenant, key, bucket.DID(), command.MustParse("/test/run"))
+	second := makeDelegation(t, tenant, key, bucket.DID(), command.MustParse("/test/run"))
+	require.NotEqual(t, first.Link(), second.Link())
+	require.NoError(t, s.PutBatch(t.Context(), []ucan.Delegation{root, first, second}))
+
+	chains, blocks, err := dlgstore.ProofChainsOver(t.Context(), s, key, bucket.DID())
+	require.NoError(t, err)
+	require.NotEmpty(t, chains)
+	for end, links := range chains {
+		require.Equal(t, end, links[len(links)-1], "a chain is keyed by the delegation it ends in")
+		require.Equal(t, root.Link(), links[0])
+	}
+	require.Contains(t, linkStrings(blocks), root.Link().String())
+}
+
 func TestListKeyGrants(t *testing.T) {
 	read := command.MustParse("/content/retrieve")
 	f := setupKeys(t)

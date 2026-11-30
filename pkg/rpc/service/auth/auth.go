@@ -314,7 +314,7 @@ func (a *Authorizer) grants(ctx context.Context, authz *AuthorizedRequest) (Gran
 		if b == nil {
 			continue
 		}
-		chains, blocks, err := delegationstore.GrantChains(ctx, a.delegations, authz.AccessKey.ID, b.ID)
+		chains, blocks, err := delegationstore.ProofChainsOver(ctx, a.delegations, authz.AccessKey.ID, b.ID)
 		if err != nil {
 			return Grants{}, fmt.Errorf("reading the access key's grants over %s: %w", b.ID, err)
 		}

@@ -104,12 +104,17 @@ type Store interface {
 	DeleteExpired(ctx context.Context, before time.Time) (int64, error)
 }
 
-// GrantChains returns the chains that reach the bucket from each delegation
-// the access key holds over it, one scoped to the bucket or a powerline one:
-// the links of each delegation's chain, from the bucket's root delegation
-// down, keyed by the delegation's CID, and every delegation the chains use,
-// each once. A delegation with no chain to the bucket is left out.
-func GrantChains(ctx context.Context, s Store, key, bucket did.DID) (map[cid.Cid][]cid.Cid, []ucan.Delegation, error) {
+// ProofChainsOver returns the chains that reach the bucket from the delegations
+// the access key holds over it, scoped to the bucket or powerline: the links
+// of each chain, from the bucket's root delegation down, keyed by the CID of
+// the delegation the chain ends in, and every delegation the chains use, each
+// once. A delegation with no chain to the bucket is left out.
+//
+// A chain is looked up by command, so it ends in whichever of the key's
+// delegations proves the command, which need not be the one it was looked
+// up for when two of them cover the same command. Keying it by its own last
+// link keeps every entry a chain to the delegation it names.
+func ProofChainsOver(ctx context.Context, s Store, key, bucket did.DID) (map[cid.Cid][]cid.Cid, []ucan.Delegation, error) {
 	held, err := s.ListOver(ctx, key, bucket)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing the access key's delegations over the bucket: %w", err)
@@ -125,7 +130,7 @@ func GrantChains(ctx context.Context, s Store, key, bucket did.DID) (map[cid.Cid
 		if len(proofs) == 0 {
 			continue
 		}
-		chains[d.Link()] = links
+		chains[links[len(links)-1]] = links
 		for _, p := range proofs {
 			if !seen[p.Link()] {
 				seen[p.Link()] = true
