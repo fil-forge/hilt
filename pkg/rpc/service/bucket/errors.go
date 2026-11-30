@@ -11,7 +11,6 @@ const (
 	BucketAlreadyOwnedErrorName = "BucketAlreadyOwnedByTenant"
 	BucketNotEmptyErrorName     = "BucketNotEmpty"
 	UnknownBucketErrorName      = "UnknownBucket"
-	UnknownAccessKeyErrorName   = "UnknownAccessKey"
 	InvalidArgumentErrorName    = "InvalidArgument"
 )
 
@@ -35,8 +34,6 @@ var (
 	ErrBucketNotEmpty = errors.New(BucketNotEmptyErrorName, "bucket is not empty")
 	// ErrUnknownBucket is returned when the named bucket does not exist.
 	ErrUnknownBucket = errors.New(UnknownBucketErrorName, "unknown bucket")
-	// ErrUnknownAccessKey is returned when the access key does not exist.
-	ErrUnknownAccessKey = errors.New(UnknownAccessKeyErrorName, "unknown access key")
 	// ErrInvalidArgument is returned when a request parameter is malformed or out
 	// of range (e.g. ListBuckets max-buckets). The name matches the canonical S3
 	// error code.

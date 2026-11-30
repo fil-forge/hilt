@@ -155,8 +155,8 @@ func WithTenantChanges(changes TenantChanges) Option {
 	return func(a *Authorizer) { a.changes = changes }
 }
 
-// WithSnapshots makes [Authorizer.Authorize] and [Authorizer.ReadSnapshot]
-// read in one snapshot of the database.
+// WithSnapshots makes [Authorizer.Authorize] read in one snapshot of the
+// database.
 func WithSnapshots(snapshots Snapshots) Option {
 	return func(a *Authorizer) { a.snapshots = snapshots }
 }
@@ -291,7 +291,7 @@ func (a *Authorizer) Authorize(ctx context.Context, issuer did.DID, req s3.Reque
 	}
 
 	var out *AuthorizedRequest
-	err = a.ReadSnapshot(ctx, func(ctx context.Context) error {
+	err = a.readSnapshot(ctx, func(ctx context.Context) error {
 		var err error
 		out, err = a.decide(ctx, log, issuer, req, sr, accessKeyID)
 		if err != nil {
@@ -334,10 +334,10 @@ func (a *Authorizer) grants(ctx context.Context, authz *AuthorizedRequest) (Gran
 	return out, nil
 }
 
-// ReadSnapshot runs fn with ctx carrying one read snapshot of the database,
+// readSnapshot runs fn with ctx carrying one read snapshot of the database,
 // which every store read made with that ctx joins (see [WithSnapshots]).
 // Without snapshots it runs fn with ctx as it is.
-func (a *Authorizer) ReadSnapshot(ctx context.Context, fn func(ctx context.Context) error) error {
+func (a *Authorizer) readSnapshot(ctx context.Context, fn func(ctx context.Context) error) error {
 	if a.snapshots == nil {
 		return fn(ctx)
 	}
@@ -641,23 +641,6 @@ func (a *Authorizer) principalAccess(ctx context.Context, log *zap.Logger, prov 
 		return nil, nil, err
 	}
 	return b, eff, nil
-}
-
-// EffectiveActions computes the actions the tenant's principal holds on the
-// bucket, for a caller that has resolved both. A removed principal is
-// [ErrUnknownAccessKey], the key bound to it being one no write leaves. An
-// empty set is a bucket the principal cannot reach. A caller that reads
-// anything else to go with the answer reads it in the same snapshot
-// ([Authorizer.ReadSnapshot]).
-func (a *Authorizer) EffectiveActions(ctx context.Context, tenantID did.DID, principalID string, bucketID did.DID) ([]string, error) {
-	log := a.logger.With(zap.Stringer("tenant", tenantID), zap.String("principal", principalID), zap.Stringer("bucket", bucketID))
-	if _, err := a.principals.Get(ctx, tenantID, principalID); err != nil {
-		if errors.Is(err, store.ErrRecordNotFound) {
-			return nil, fmt.Errorf("%w: its principal is gone", ErrUnknownAccessKey)
-		}
-		return nil, lookupError(log, "principal", err)
-	}
-	return a.effectiveActions(ctx, log, principalID, bucketID)
 }
 
 // effectiveActions computes the actions the principal holds on a bucket from

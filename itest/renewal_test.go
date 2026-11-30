@@ -33,8 +33,8 @@ const (
 //
 //   - A key keeps working after the grants it was issued have expired. The
 //     gateway drops a grant from its cache when it expires, asks hilt again,
-//     and reads the renewed grant from bucket info; nothing else would give
-//     the request a proof chain.
+//     and takes the renewed grant from hilt's answer; nothing else would
+//     give the request a proof chain.
 //   - Deleting a key whose grants were renewed, before the first set expires,
 //     revokes both sets at the revocation service.
 //

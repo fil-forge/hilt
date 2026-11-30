@@ -523,12 +523,6 @@ func TestBucketCommandsUnderATenantStatus(t *testing.T) {
 			Request: signedArgs(t, env.admin, "PUT", "https://s3.fil.one/"+name, lockRegion).Request,
 		})
 	}
-	info := func(t *testing.T, env *lockEnv, key ed25519.Signer) (*s3bkt.InfoOK, error) {
-		t.Helper()
-		ok, _, err := env.bucketSvc.Info(t.Context(), env.provider, &s3bkt.InfoArguments{Name: lockBucket, AccessKey: key.KeyDID()})
-		return ok, err
-	}
-
 	t.Run("a write-locked tenant creates no bucket", func(t *testing.T) {
 		env := setupLock(t)
 		env.setStatus(t, tenant.WriteLocked)
@@ -554,68 +548,6 @@ func TestBucketCommandsUnderATenantStatus(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Len(t, ok.Buckets, 1)
-	})
-
-	t.Run("bucket info reports the permissions the status keeps", func(t *testing.T) {
-		env := setupLock(t)
-		ok, err := info(t, env, env.admin)
-		require.NoError(t, err)
-		require.Equal(t, adminPermissions, ok.Permissions.Entries[env.admin.KeyDID()])
-		full := len(ok.Delegations.Entries)
-
-		env.setStatus(t, tenant.WriteLocked)
-		ok, err = info(t, env, env.admin)
-		require.NoError(t, err)
-		require.Equal(t, kept, ok.Permissions.Entries[env.admin.KeyDID()])
-		// The admin key may delete, so its narrowed grants are a delete's:
-		// every command of an upload but /blob/abort.
-		require.Len(t, ok.Delegations.Entries, full-1)
-		for name, key := range map[string]ed25519.Signer{"service": env.service, "bound": env.bound} {
-			ok, err = info(t, env, key)
-			require.NoError(t, err, name)
-			require.Equal(t, []string{"s3:GetObject"}, ok.Permissions.Entries[key.KeyDID()], name)
-			require.Len(t, ok.Delegations.Entries, 1, name)
-		}
-
-		env.setStatus(t, tenant.Disabled)
-		ok, err = info(t, env, env.admin)
-		require.NoError(t, err)
-		require.Empty(t, ok.Permissions.Entries[env.admin.KeyDID()])
-		require.Empty(t, ok.Delegations.Entries)
-
-		env.setStatus(t, tenant.Active)
-		ok, err = info(t, env, env.admin)
-		require.NoError(t, err)
-		require.Equal(t, adminPermissions, ok.Permissions.Entries[env.admin.KeyDID()])
-		require.Len(t, ok.Delegations.Entries, full)
-	})
-
-	// A write-lock that commits while bucket info is between its reads
-	// never pairs the narrowed grants, which carry commands an upload uses
-	// too, with the permissions of an active tenant. Info reads in one
-	// snapshot, so it answers the active tenant it read, whole: the full
-	// permissions over the full grants, every one of which the write-lock
-	// withdrew and owes, so the gateway drops the answer once the revocations
-	// arrive.
-	t.Run("bucket info that straddles a write-lock answers the state before it", func(t *testing.T) {
-		env := setupLock(t)
-		env.swarf.holding.Store(true)
-		before := cids(env.held(t, env.admin))
-		env.listed.then = func() { env.setStatus(t, tenant.WriteLocked) }
-		ok, err := info(t, env, env.admin)
-		require.NoError(t, err)
-		require.Equal(t, adminPermissions, ok.Permissions.Entries[env.admin.KeyDID()])
-		var answered []cid.Cid
-		for link := range ok.Delegations.Entries {
-			answered = append(answered, link)
-		}
-		require.NotEmpty(t, answered)
-		require.Subset(t, before, answered, "the chains are of the grants before the write-lock")
-		require.Subset(t, env.owedLinks(t), answered, "and every one of them is owed")
-
-		ok, err = info(t, env, env.admin)
-		require.NoError(t, err)
-		require.Equal(t, kept, ok.Permissions.Entries[env.admin.KeyDID()], "the next call answers the write-lock")
 	})
 
 	t.Run("a bucket creation that straddles a write-lock reports the kept permissions", func(t *testing.T) {
