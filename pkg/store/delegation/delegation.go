@@ -113,7 +113,9 @@ type Store interface {
 // A chain is looked up by command, so it ends in whichever of the key's
 // delegations proves the command, which need not be the one it was looked
 // up for when two of them cover the same command. Keying it by its own last
-// link keeps every entry a chain to the delegation it names.
+// link keeps every entry a chain to the delegation it names. A command is
+// looked up once: a key whose grant is being renewed holds two of every
+// command, and both would find the same chain.
 func ProofChainsOver(ctx context.Context, s Store, key, bucket did.DID) (map[cid.Cid][]cid.Cid, []ucan.Delegation, error) {
 	held, err := s.ListOver(ctx, key, bucket)
 	if err != nil {
@@ -122,7 +124,12 @@ func ProofChainsOver(ctx context.Context, s Store, key, bucket did.DID) (map[cid
 	chains := map[cid.Cid][]cid.Cid{}
 	var blocks []ucan.Delegation
 	seen := map[cid.Cid]bool{}
+	looked := map[string]bool{}
 	for _, d := range held {
+		if looked[d.Command().String()] {
+			continue
+		}
+		looked[d.Command().String()] = true
 		proofs, links, err := s.ProofChain(ctx, key, d.Command(), bucket)
 		if err != nil {
 			return nil, nil, fmt.Errorf("building the proof chain for %s: %w", d.Command(), err)

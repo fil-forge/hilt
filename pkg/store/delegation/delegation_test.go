@@ -551,10 +551,23 @@ func TestProofChainsOverCarriesTheRenewedGrant(t *testing.T) {
 	require.NoError(t, err)
 	require.ElementsMatch(t, linkStrings([]ucan.Delegation{current, renewed}), linkStrings(held), "an expired grant is not listed")
 
-	chains, blocks, err := dlgstore.ProofChainsOver(t.Context(), s, key, bucket.DID())
+	counted := &countingChains{Store: s}
+	chains, blocks, err := dlgstore.ProofChainsOver(t.Context(), counted, key, bucket.DID())
 	require.NoError(t, err)
 	require.Equal(t, map[cid.Cid][]cid.Cid{renewed.Link(): {root.Link(), renewed.Link()}}, chains)
 	require.ElementsMatch(t, linkStrings([]ucan.Delegation{root, renewed}), linkStrings(blocks))
+	require.Equal(t, 1, counted.lookups, "one lookup for the command, not one per grant")
+}
+
+// countingChains counts the chain lookups made through it.
+type countingChains struct {
+	dlgstore.Store
+	lookups int
+}
+
+func (c *countingChains) ProofChain(ctx context.Context, aud did.DID, cmd ucan.Command, sub did.DID) ([]ucan.Delegation, []cid.Cid, error) {
+	c.lookups++
+	return c.Store.ProofChain(ctx, aud, cmd, sub)
 }
 
 func TestListKeyGrants(t *testing.T) {
