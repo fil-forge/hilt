@@ -223,7 +223,7 @@ func setupLock(t *testing.T) *lockEnv {
 	env.svc = tenantsvc.New(zap.NewNop(), tenants, env.secrets, wrapkeypostgres.New(pool), nil, nil, runner)
 	env.authorizer = auth.NewAuthorizer(zap.NewNop(), accessKeys, env.authTenants, providers, buckets, principals, policies, delegationpostgres.New(pool), env.secrets,
 		auth.WithTenantChanges(runner), auth.WithSnapshots(pglock.NewSnapshots(pool)))
-	env.bucketSvc = bucketsvc.New(zap.NewNop(), env.authorizer, buckets, env.listed, accessKeys, tenants, policies, providers,
+	env.bucketSvc = bucketsvc.New(zap.NewNop(), env.authorizer, buckets, env.listed, tenants, policies, providers,
 		env.sprue, env.policies, runner)
 
 	env.writePolicy(t, "s3:GetObject", "s3:PutObject")

@@ -36,7 +36,7 @@ func newRoutes(t *testing.T, id identity.Identity) []server.Route {
 
 	up, err := upload.NewClient(testutil.RandomDID(t), url.URL{Scheme: "http", Host: "sprue.test"}, testutil.RandomIssuer(t), upload.WithBaseProofs(delegationpostgres.New(pool)))
 	require.NoError(t, err)
-	buckets := bucketsvc.New(zap.NewNop(), az, bucketpostgres.New(pool), delegationpostgres.New(pool), accesskeypostgres.New(pool), tenantpostgres.New(pool), bucketpolicypostgres.New(pool), providerpostgres.New(pool), up, nil, nil)
+	buckets := bucketsvc.New(zap.NewNop(), az, bucketpostgres.New(pool), delegationpostgres.New(pool), tenantpostgres.New(pool), bucketpolicypostgres.New(pool), providerpostgres.New(pool), up, nil, nil)
 
 	return []server.Route{
 		rpc.NewAuthorizeRequestHandler(zap.NewNop(), az, delegationpostgres.New(pool)),

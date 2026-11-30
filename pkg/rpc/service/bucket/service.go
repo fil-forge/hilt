@@ -2,9 +2,7 @@
 // create (authenticate + create the bucket, its bucket→tenant root delegation, and
 // Sprue space, returning the access key's proof chains), delete (authenticate,
 // then a task on the tenant's queue that verifies the bucket is empty via Sprue
-// and tears it down), list, and info (a lookup returning proof chains,
-// authorized by the invocation issuer rather than by a signed request). It
-// returns the known errors in errors.go so handlers surface stable failure names;
+// and tears it down), and list. It returns the known errors in errors.go so handlers surface stable failure names;
 // unexpected failures are returned wrapped.
 package bucket
 
@@ -22,7 +20,6 @@ import (
 	"github.com/fil-forge/hilt/pkg/rpc/service/auth"
 	"github.com/fil-forge/hilt/pkg/sigv4"
 	"github.com/fil-forge/hilt/pkg/store"
-	"github.com/fil-forge/hilt/pkg/store/accesskey"
 	bucketstore "github.com/fil-forge/hilt/pkg/store/bucket"
 	bucketpolicystore "github.com/fil-forge/hilt/pkg/store/bucketpolicy"
 	delegationstore "github.com/fil-forge/hilt/pkg/store/delegation"
@@ -62,7 +59,6 @@ type Service struct {
 	authorizer  *auth.Authorizer
 	buckets     bucketstore.Store
 	delegations delegationstore.Store
-	accessKeys  accesskey.Store
 	tenants     tenantstore.Store
 	policies    bucketpolicystore.Store
 	providers   providerstore.Store
@@ -80,7 +76,6 @@ func New(
 	authorizer *auth.Authorizer,
 	buckets bucketstore.Store,
 	delegations delegationstore.Store,
-	accessKeys accesskey.Store,
 	tenants tenantstore.Store,
 	policies bucketpolicystore.Store,
 	providers providerstore.Store,
@@ -93,7 +88,6 @@ func New(
 		authorizer:   authorizer,
 		buckets:      buckets,
 		delegations:  delegations,
-		accessKeys:   accessKeys,
 		tenants:      tenants,
 		policies:     policies,
 		providers:    providers,

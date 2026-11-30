@@ -179,7 +179,7 @@ func TestCreate(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, delegations.PutBatch(ctx, []ucan.Delegation{powerline}))
 		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets)
-		return bucketsvc.New(zap.NewNop(), az, buckets, delegations, accessKeys, tenants, policies, providers, sprue, nil, nil), buckets, tenants
+		return bucketsvc.New(zap.NewNop(), az, buckets, delegations, tenants, policies, providers, sprue, nil, nil), buckets, tenants
 	}
 
 	args := func() *s3bkt.CreateArguments {
@@ -417,7 +417,7 @@ func TestDelete(t *testing.T) {
 			auth.WithTenantChanges(runner), auth.WithSnapshots(pglock.NewSnapshots(pool)))
 		policyWrites := bucketpolicysvc.New(zap.NewNop(), tenants, buckets, principals, policies, runner)
 		return deleteDeps{
-			svc:          bucketsvc.New(zap.NewNop(), az, buckets, delegations, accessKeys, tenants, policies, providers, sprue, policyWrites, runner),
+			svc:          bucketsvc.New(zap.NewNop(), az, buckets, delegations, tenants, policies, providers, sprue, policyWrites, runner),
 			runner:       runner,
 			pool:         pool,
 			buckets:      buckets,
@@ -622,7 +622,7 @@ func TestList(t *testing.T) {
 		require.NoError(t, tenants.Add(ctx, tenantID, "tenant-1", tenant.Active))
 		seedKey(t, accessKeys, secrets, delegations, principals, signer, tenantID, perms, principalBound)
 		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets)
-		return bucketsvc.New(zap.NewNop(), az, buckets, delegations, accessKeys, tenants, policies, providers, &fakeSprue{}, nil, nil), buckets, tenantID
+		return bucketsvc.New(zap.NewNop(), az, buckets, delegations, tenants, policies, providers, &fakeSprue{}, nil, nil), buckets, tenantID
 	}
 
 	// listArgs presigns a ListBuckets request; extra ListBuckets query params
