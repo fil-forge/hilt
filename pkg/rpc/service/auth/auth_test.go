@@ -212,7 +212,7 @@ func TestAuthorize(t *testing.T) {
 		if setupConfig != nil && setupConfig.tenantStatus != "" {
 			require.NoError(t, tenants.SetStatus(ctx, tenantID, setupConfig.tenantStatus))
 		}
-		return auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, secrets, auth.WithSnapshots(pglock.NewSnapshots(pool))),
+		return auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets, auth.WithSnapshots(pglock.NewSnapshots(pool))),
 			providers, tenantID, bucketID, pool
 	}
 
@@ -894,7 +894,7 @@ func TestAuthorize(t *testing.T) {
 		_, err := pool.Exec(ctx, removed.SQL, removed.Args...)
 		require.NoError(t, err)
 		gone := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets,
-			principals, bucketpolicypostgres.New(pool), secrets, auth.WithSnapshots(pglock.NewSnapshots(pool)))
+			principals, bucketpolicypostgres.New(pool), delegationpostgres.New(pool), secrets, auth.WithSnapshots(pglock.NewSnapshots(pool)))
 
 		_, err = gone.Authorize(ctx, providerID, signedObjectRequest(t, accessKey, "bucket", region))
 		require.ErrorIs(t, err, auth.ErrUnknownAccessKey)
@@ -913,7 +913,7 @@ func TestAuthorize(t *testing.T) {
 		require.NoError(t, tenants.Add(ctx, tenantID, "tenant-1", tenant.Active))
 		require.NoError(t, accessKeys.Add(ctx, accesskey.Input{ID: accessKey.DID(), Tenant: tenantID, Name: "k1", Permissions: []string{"s3:GetObject"}}))
 		require.NoError(t, secrets.Write(ctx, vault.AccessKeyPath(tenantID, accessKey.DID()), other.Bytes()))
-		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, bucketpostgres.New(pool), principalpostgres.New(pool), bucketpolicypostgres.New(pool), secrets)
+		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, bucketpostgres.New(pool), principalpostgres.New(pool), bucketpolicypostgres.New(pool), delegationpostgres.New(pool), secrets)
 
 		_, err = az.Authorize(ctx, providerID, signedRequest(t, accessKey, region, time.Now(), time.Hour))
 		require.ErrorIs(t, err, auth.ErrSignatureMismatch)
@@ -927,7 +927,7 @@ func TestAuthorize(t *testing.T) {
 
 	t.Run("rejects an unknown access key", func(t *testing.T) {
 		pool := htestutil.PostgresOrSkip(t)
-		az := auth.NewAuthorizer(zap.NewNop(), accesskeypostgres.New(pool), tenantpostgres.New(pool), providerpostgres.New(pool), bucketpostgres.New(pool), principalpostgres.New(pool), bucketpolicypostgres.New(pool), vaultmemory.New())
+		az := auth.NewAuthorizer(zap.NewNop(), accesskeypostgres.New(pool), tenantpostgres.New(pool), providerpostgres.New(pool), bucketpostgres.New(pool), principalpostgres.New(pool), bucketpolicypostgres.New(pool), delegationpostgres.New(pool), vaultmemory.New())
 		_, err := az.Authorize(ctx, providerID, signedRequest(t, accessKey, region, time.Now(), time.Hour))
 		require.ErrorIs(t, err, auth.ErrUnknownAccessKey)
 	})
@@ -942,7 +942,7 @@ func TestAuthorize(t *testing.T) {
 		tenantID := testutil.RandomDID(t)
 		require.NoError(t, tenants.Add(ctx, tenantID, "tenant-1", tenant.Active))
 		require.NoError(t, accessKeys.Add(ctx, accesskey.Input{ID: accessKey.DID(), Tenant: tenantID, Name: "k1", Permissions: []string{"s3:GetObject"}}))
-		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, bucketpostgres.New(pool), principalpostgres.New(pool), bucketpolicypostgres.New(pool), secrets)
+		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, bucketpostgres.New(pool), principalpostgres.New(pool), bucketpolicypostgres.New(pool), delegationpostgres.New(pool), secrets)
 
 		_, err := az.Authorize(ctx, providerID, signedRequest(t, accessKey, region, time.Now(), time.Hour))
 		require.Error(t, err)
@@ -1145,7 +1145,7 @@ func TestTenantIssuer(t *testing.T) {
 	pool := htestutil.PostgresOrSkip(t)
 	ctx := t.Context()
 	buckets, secrets := bucketpostgres.New(pool), vaultmemory.New()
-	az := auth.NewAuthorizer(zap.NewNop(), accesskeypostgres.New(pool), tenantpostgres.New(pool), providerpostgres.New(pool), buckets, principalpostgres.New(pool), bucketpolicypostgres.New(pool), secrets)
+	az := auth.NewAuthorizer(zap.NewNop(), accesskeypostgres.New(pool), tenantpostgres.New(pool), providerpostgres.New(pool), buckets, principalpostgres.New(pool), bucketpolicypostgres.New(pool), delegationpostgres.New(pool), secrets)
 
 	tenantSigner, err := secp256k1.Generate()
 	require.NoError(t, err)

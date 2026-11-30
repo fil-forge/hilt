@@ -2,6 +2,7 @@ package delegation
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/fil-forge/hilt/pkg/store"
@@ -25,6 +26,10 @@ type Store interface {
 	// audience, leaving out those that have expired, which stay stored until
 	// [Store.DeleteExpired] removes them.
 	ListByAudience(ctx context.Context, audience did.DID, opts ...store.PaginationOption) (store.Page[ucan.Delegation], error)
+	// ListOver returns the unexpired delegations to audience over subject,
+	// and the powerline ones, which reach every subject. It reads only those
+	// rows, whatever else the audience holds.
+	ListOver(ctx context.Context, audience, subject did.DID) ([]ucan.Delegation, error)
 	// ProofChain recursively builds a proof chain of delegations from the given
 	// audience to the given subject for the specified command. It returns the list
 	// of delegations and their corresponding links in the order required for
@@ -97,4 +102,48 @@ type Store interface {
 	// the record that its key should hold a grant, which a late renewal
 	// issues from.
 	DeleteExpired(ctx context.Context, before time.Time) (int64, error)
+}
+
+// ProofChainsOver returns the chains that reach the bucket from the delegations
+// the access key holds over it, scoped to the bucket or powerline: the links
+// of each chain, from the bucket's root delegation down, keyed by the CID of
+// the delegation the chain ends in, and every delegation the chains use, each
+// once. A delegation with no chain to the bucket is left out.
+//
+// A chain is looked up by command, so it ends in whichever of the key's
+// delegations proves the command, which need not be the one it was looked
+// up for when two of them cover the same command. Keying it by its own last
+// link keeps every entry a chain to the delegation it names. A command is
+// looked up once: a key whose grant is being renewed holds two of every
+// command, and both would find the same chain.
+func ProofChainsOver(ctx context.Context, s Store, key, bucket did.DID) (map[cid.Cid][]cid.Cid, []ucan.Delegation, error) {
+	held, err := s.ListOver(ctx, key, bucket)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing the access key's delegations over the bucket: %w", err)
+	}
+	chains := map[cid.Cid][]cid.Cid{}
+	var blocks []ucan.Delegation
+	seen := map[cid.Cid]bool{}
+	looked := map[string]bool{}
+	for _, d := range held {
+		if looked[d.Command().String()] {
+			continue
+		}
+		looked[d.Command().String()] = true
+		proofs, links, err := s.ProofChain(ctx, key, d.Command(), bucket)
+		if err != nil {
+			return nil, nil, fmt.Errorf("building the proof chain for %s: %w", d.Command(), err)
+		}
+		if len(proofs) == 0 {
+			continue
+		}
+		chains[links[len(links)-1]] = links
+		for _, p := range proofs {
+			if !seen[p.Link()] {
+				seen[p.Link()] = true
+				blocks = append(blocks, p)
+			}
+		}
+	}
+	return chains, blocks, nil
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/fil-forge/ucantone/ucan"
 	"github.com/fil-forge/ucantone/ucan/command"
 	"github.com/fil-forge/ucantone/ucan/delegation"
+	"github.com/ipfs/go-cid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
@@ -151,6 +152,27 @@ func TestDelegationStore(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Len(t, all, 5)
+	})
+
+	t.Run("ListOver returns the audience's delegations over the subject and the powerline ones", func(t *testing.T) {
+		issuer := testutil.RandomIssuer(t)
+		audience, subject := testutil.RandomDID(t), testutil.RandomDID(t)
+		over := makeDelegation(t, issuer, audience, subject, command.MustParse("/test/run"))
+		powerline := makeDelegation(t, issuer, audience, did.Undef, command.MustParse("/test/walk"))
+		elsewhere := makeDelegation(t, issuer, audience, testutil.RandomDID(t), command.MustParse("/test/run"))
+		someoneElse := makeDelegation(t, issuer, testutil.RandomDID(t), subject, command.MustParse("/test/run"))
+		require.NoError(t, s.PutBatch(t.Context(), []ucan.Delegation{over, powerline, elsewhere, someoneElse}))
+
+		got, err := s.ListOver(t.Context(), audience, subject)
+		require.NoError(t, err)
+		require.ElementsMatch(t, linkStrings([]ucan.Delegation{over, powerline}), linkStrings(got))
+
+		got, err = s.ListOver(t.Context(), testutil.RandomDID(t), subject)
+		require.NoError(t, err)
+		require.Empty(t, got)
+
+		_, err = s.ListOver(t.Context(), audience, did.Undef)
+		require.ErrorIs(t, err, store.ErrInvalidArgument)
 	})
 
 	t.Run("ProofChain builds bucket -> tenant -> access key chain", func(t *testing.T) {
@@ -482,6 +504,70 @@ func TestPutStatement(t *testing.T) {
 
 	_, err = f.store.PutStatement([]ucan.Delegation{kept, nil})
 	require.ErrorIs(t, err, store.ErrInvalidArgument)
+}
+
+// ProofChainsOver keys each chain by the delegation it ends in, also when two of
+// the key's delegations cover one command, so that the chain looked up for
+// one ends in the other.
+func TestProofChainsOverKeysEachChainByItsEnd(t *testing.T) {
+	s := makeStore(t)
+	bucket, tenant := testutil.RandomIssuer(t), testutil.RandomIssuer(t)
+	key := testutil.RandomDID(t)
+	root := makeDelegation(t, bucket, tenant.DID(), bucket.DID(), command.MustParse("/"))
+	// Two grants of one command: the chain looked up for each ends in
+	// whichever the lookup finds, the same one both times.
+	first := makeDelegation(t, tenant, key, bucket.DID(), command.MustParse("/test/run"))
+	second := makeDelegation(t, tenant, key, bucket.DID(), command.MustParse("/test/run"))
+	require.NotEqual(t, first.Link(), second.Link())
+	require.NoError(t, s.PutBatch(t.Context(), []ucan.Delegation{root, first, second}))
+
+	chains, blocks, err := dlgstore.ProofChainsOver(t.Context(), s, key, bucket.DID())
+	require.NoError(t, err)
+	require.NotEmpty(t, chains)
+	for end, links := range chains {
+		require.Equal(t, end, links[len(links)-1], "a chain is keyed by the delegation it ends in")
+		require.Equal(t, root.Link(), links[0])
+	}
+	require.Contains(t, linkStrings(blocks), root.Link().String())
+}
+
+// A key whose grant has been renewed ahead of its expiry holds both. The
+// chains carry the renewal, which outlasts the other, and leave out a grant
+// that has expired.
+func TestProofChainsOverCarriesTheRenewedGrant(t *testing.T) {
+	s := makeStore(t)
+	bucket, tenant := testutil.RandomIssuer(t), testutil.RandomIssuer(t)
+	key := testutil.RandomDID(t)
+	run := command.MustParse("/test/run")
+	// A bucket's root never expires, so the grants decide how long a chain
+	// lasts.
+	root := expiring(t, bucket, tenant.DID(), bucket.DID(), command.MustParse("/"), 0)
+	expired := expiring(t, tenant, key, bucket.DID(), run, -time.Hour)
+	current := expiring(t, tenant, key, bucket.DID(), run, 24*time.Hour)
+	renewed := expiring(t, tenant, key, bucket.DID(), run, 7*24*time.Hour)
+	require.NoError(t, s.PutBatch(t.Context(), []ucan.Delegation{root, expired, current, renewed}))
+
+	held, err := s.ListOver(t.Context(), key, bucket.DID())
+	require.NoError(t, err)
+	require.ElementsMatch(t, linkStrings([]ucan.Delegation{current, renewed}), linkStrings(held), "an expired grant is not listed")
+
+	counted := &countingChains{Store: s}
+	chains, blocks, err := dlgstore.ProofChainsOver(t.Context(), counted, key, bucket.DID())
+	require.NoError(t, err)
+	require.Equal(t, map[cid.Cid][]cid.Cid{renewed.Link(): {root.Link(), renewed.Link()}}, chains)
+	require.ElementsMatch(t, linkStrings([]ucan.Delegation{root, renewed}), linkStrings(blocks))
+	require.Equal(t, 1, counted.lookups, "one lookup for the command, not one per grant")
+}
+
+// countingChains counts the chain lookups made through it.
+type countingChains struct {
+	dlgstore.Store
+	lookups int
+}
+
+func (c *countingChains) ProofChain(ctx context.Context, aud did.DID, cmd ucan.Command, sub did.DID) ([]ucan.Delegation, []cid.Cid, error) {
+	c.lookups++
+	return c.Store.ProofChain(ctx, aud, cmd, sub)
 }
 
 func TestListKeyGrants(t *testing.T) {

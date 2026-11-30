@@ -109,7 +109,7 @@ func setupChanges(t *testing.T) changesEnv {
 		provider: providerID,
 		request:  func() s3.Request { return signedObjectRequest(t, accessKey, "bucket", region) },
 		authorizer: func(opts ...auth.Option) *auth.Authorizer {
-			return auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, secrets, opts...)
+			return auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets, opts...)
 		},
 	}
 }
@@ -318,7 +318,7 @@ func TestAuthorizeWaitsForPolicyWrite(t *testing.T) {
 			}
 		}
 	}))
-	az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, secrets, auth.WithTenantChanges(runner))
+	az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets, auth.WithTenantChanges(runner))
 	request := func() s3.Request { return signedObjectRequest(t, accessKey, "bucket", region) }
 
 	// during runs the task parked, requires that a request made meanwhile

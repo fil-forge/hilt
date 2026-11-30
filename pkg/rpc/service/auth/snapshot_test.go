@@ -100,7 +100,7 @@ func TestAuthorizeReadsOneSnapshot(t *testing.T) {
 		if snapshots {
 			opts = append(opts, auth.WithSnapshots(pglock.NewSnapshots(pool)))
 		}
-		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, secrets, opts...)
+		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets, opts...)
 		request := signedCopyRequest(t, accessKey, "dest", "source", region, true)
 		return func() error {
 			_, err := az.Authorize(context.Background(), providerID, request)
@@ -163,7 +163,7 @@ func TestAuthorizeWaitsForPrincipalRemoval(t *testing.T) {
 			}
 		})
 	}))
-	az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, secrets,
+	az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets,
 		auth.WithTenantChanges(runner), auth.WithSnapshots(pglock.NewSnapshots(pool)))
 	request := signedObjectRequest(t, accessKey, "bucket", region)
 	_, err = az.Authorize(ctx, providerID, request)
