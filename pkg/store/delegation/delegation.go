@@ -26,9 +26,9 @@ type Store interface {
 	// audience, leaving out those that have expired, which stay stored until
 	// [Store.DeleteExpired] removes them.
 	ListByAudience(ctx context.Context, audience did.DID, opts ...store.PaginationOption) (store.Page[ucan.Delegation], error)
-	// ListOver returns the delegations to audience over subject, and the
-	// powerline ones, which reach every subject. It reads only those rows,
-	// whatever else the audience holds.
+	// ListOver returns the unexpired delegations to audience over subject,
+	// and the powerline ones, which reach every subject. It reads only those
+	// rows, whatever else the audience holds.
 	ListOver(ctx context.Context, audience, subject did.DID) ([]ucan.Delegation, error)
 	// ProofChain recursively builds a proof chain of delegations from the given
 	// audience to the given subject for the specified command. It returns the list

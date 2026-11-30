@@ -139,6 +139,7 @@ func (s *Store) ListOver(ctx context.Context, audience, subject did.DID) ([]ucan
 	rows, err := pglock.Reader(ctx, s.pool).Query(ctx, `
 		SELECT id, data FROM delegation
 		WHERE audience = $1 AND (subject = $2 OR subject IS NULL)
+		  AND (expires_at IS NULL OR expires_at > now())
 		ORDER BY id ASC`, audience.String(), subject.String())
 	if err != nil {
 		return nil, fmt.Errorf("listing delegations over %s: %w", subject, err)

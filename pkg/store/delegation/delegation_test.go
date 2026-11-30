@@ -22,6 +22,7 @@ import (
 	"github.com/fil-forge/ucantone/ucan"
 	"github.com/fil-forge/ucantone/ucan/command"
 	"github.com/fil-forge/ucantone/ucan/delegation"
+	"github.com/ipfs/go-cid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
@@ -528,6 +529,32 @@ func TestProofChainsOverKeysEachChainByItsEnd(t *testing.T) {
 		require.Equal(t, root.Link(), links[0])
 	}
 	require.Contains(t, linkStrings(blocks), root.Link().String())
+}
+
+// A key whose grant has been renewed ahead of its expiry holds both. The
+// chains carry the renewal, which outlasts the other, and leave out a grant
+// that has expired.
+func TestProofChainsOverCarriesTheRenewedGrant(t *testing.T) {
+	s := makeStore(t)
+	bucket, tenant := testutil.RandomIssuer(t), testutil.RandomIssuer(t)
+	key := testutil.RandomDID(t)
+	run := command.MustParse("/test/run")
+	// A bucket's root never expires, so the grants decide how long a chain
+	// lasts.
+	root := expiring(t, bucket, tenant.DID(), bucket.DID(), command.MustParse("/"), 0)
+	expired := expiring(t, tenant, key, bucket.DID(), run, -time.Hour)
+	current := expiring(t, tenant, key, bucket.DID(), run, 24*time.Hour)
+	renewed := expiring(t, tenant, key, bucket.DID(), run, 7*24*time.Hour)
+	require.NoError(t, s.PutBatch(t.Context(), []ucan.Delegation{root, expired, current, renewed}))
+
+	held, err := s.ListOver(t.Context(), key, bucket.DID())
+	require.NoError(t, err)
+	require.ElementsMatch(t, linkStrings([]ucan.Delegation{current, renewed}), linkStrings(held), "an expired grant is not listed")
+
+	chains, blocks, err := dlgstore.ProofChainsOver(t.Context(), s, key, bucket.DID())
+	require.NoError(t, err)
+	require.Equal(t, map[cid.Cid][]cid.Cid{renewed.Link(): {root.Link(), renewed.Link()}}, chains)
+	require.ElementsMatch(t, linkStrings([]ucan.Delegation{root, renewed}), linkStrings(blocks))
 }
 
 func TestListKeyGrants(t *testing.T) {
