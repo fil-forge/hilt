@@ -78,6 +78,17 @@ type onList struct {
 }
 
 func (o *onList) ListByAudience(ctx context.Context, audience did.DID, opts ...store.PaginationOption) (store.Page[ucan.Delegation], error) {
+	o.fire()
+	return o.Store.ListByAudience(ctx, audience, opts...)
+}
+
+func (o *onList) ListOver(ctx context.Context, audience, subject did.DID) ([]ucan.Delegation, error) {
+	o.fire()
+	return o.Store.ListOver(ctx, audience, subject)
+}
+
+// fire runs then, once.
+func (o *onList) fire() {
 	o.mu.Lock()
 	then := o.then
 	o.then = nil
@@ -85,7 +96,6 @@ func (o *onList) ListByAudience(ctx context.Context, audience did.DID, opts ...s
 	if then != nil {
 		then()
 	}
-	return o.Store.ListByAudience(ctx, audience, opts...)
 }
 
 // stubSprue is an upload service that provisions every space and reports

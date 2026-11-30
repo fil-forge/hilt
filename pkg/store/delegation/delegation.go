@@ -26,6 +26,10 @@ type Store interface {
 	// audience, leaving out those that have expired, which stay stored until
 	// [Store.DeleteExpired] removes them.
 	ListByAudience(ctx context.Context, audience did.DID, opts ...store.PaginationOption) (store.Page[ucan.Delegation], error)
+	// ListOver returns the delegations to audience over subject, and the
+	// powerline ones, which reach every subject. It reads only those rows,
+	// whatever else the audience holds.
+	ListOver(ctx context.Context, audience, subject did.DID) ([]ucan.Delegation, error)
 	// ProofChain recursively builds a proof chain of delegations from the given
 	// audience to the given subject for the specified command. It returns the list
 	// of delegations and their corresponding links in the order required for
@@ -106,23 +110,14 @@ type Store interface {
 // down, keyed by the delegation's CID, and every delegation the chains use,
 // each once. A delegation with no chain to the bucket is left out.
 func GrantChains(ctx context.Context, s Store, key, bucket did.DID) (map[cid.Cid][]cid.Cid, []ucan.Delegation, error) {
-	held, err := store.Collect(ctx, func(ctx context.Context, opts store.PaginationConfig) (store.Page[ucan.Delegation], error) {
-		var o []store.PaginationOption
-		if opts.Cursor != nil {
-			o = append(o, store.WithCursor(*opts.Cursor))
-		}
-		return s.ListByAudience(ctx, key, o...)
-	})
+	held, err := s.ListOver(ctx, key, bucket)
 	if err != nil {
-		return nil, nil, fmt.Errorf("listing the access key's delegations: %w", err)
+		return nil, nil, fmt.Errorf("listing the access key's delegations over the bucket: %w", err)
 	}
 	chains := map[cid.Cid][]cid.Cid{}
 	var blocks []ucan.Delegation
 	seen := map[cid.Cid]bool{}
 	for _, d := range held {
-		if d.Subject().Defined() && d.Subject() != bucket {
-			continue
-		}
 		proofs, links, err := s.ProofChain(ctx, key, d.Command(), bucket)
 		if err != nil {
 			return nil, nil, fmt.Errorf("building the proof chain for %s: %w", d.Command(), err)

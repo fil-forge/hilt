@@ -504,7 +504,6 @@ func TestAuthorizeRequest(t *testing.T) {
 	})
 }
 
-// issuedBy returns the delegations among ds that issuer issued.
 // cidStrings returns the delegations' CIDs as strings.
 func cidStrings(ds []ucan.Delegation) []string {
 	out := make([]string, len(ds))
@@ -514,6 +513,7 @@ func cidStrings(ds []ucan.Delegation) []string {
 	return out
 }
 
+// issuedBy returns the delegations among ds that issuer issued.
 func issuedBy(ds []ucan.Delegation, issuer did.DID) []ucan.Delegation {
 	var out []ucan.Delegation
 	for _, d := range ds {

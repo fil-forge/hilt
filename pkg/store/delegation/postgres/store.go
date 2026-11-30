@@ -132,6 +132,37 @@ func (s *Store) ListKeyGrants(ctx context.Context, tenant did.DID) ([]ucan.Deleg
 	return out, nil
 }
 
+func (s *Store) ListOver(ctx context.Context, audience, subject did.DID) ([]ucan.Delegation, error) {
+	if !subject.Defined() {
+		return nil, fmt.Errorf("missing subject: %w", store.ErrInvalidArgument)
+	}
+	rows, err := pglock.Reader(ctx, s.pool).Query(ctx, `
+		SELECT id, data FROM delegation
+		WHERE audience = $1 AND (subject = $2 OR subject IS NULL)
+		ORDER BY id ASC`, audience.String(), subject.String())
+	if err != nil {
+		return nil, fmt.Errorf("listing delegations over %s: %w", subject, err)
+	}
+	defer rows.Close()
+	var out []ucan.Delegation
+	for rows.Next() {
+		var id string
+		var data []byte
+		if err := rows.Scan(&id, &data); err != nil {
+			return nil, fmt.Errorf("scanning delegation: %w", err)
+		}
+		dlg, err := delegation.Decode(data)
+		if err != nil {
+			return nil, fmt.Errorf("decoding delegation %s: %w", id, err)
+		}
+		out = append(out, dlg)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterating delegations: %w", err)
+	}
+	return out, nil
+}
+
 func (s *Store) DeleteTenantStatement(tenant did.DID) store.Statement {
 	return store.Statement{
 		SQL: `

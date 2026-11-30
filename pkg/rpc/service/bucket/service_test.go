@@ -312,13 +312,13 @@ type writeOnFirstList struct {
 	write func()
 }
 
-func (w *writeOnFirstList) ListByAudience(ctx context.Context, audience did.DID, opts ...store.PaginationOption) (store.Page[ucan.Delegation], error) {
+func (w *writeOnFirstList) ListOver(ctx context.Context, audience, subject did.DID) ([]ucan.Delegation, error) {
 	w.once.Do(func() {
 		if w.write != nil {
 			w.write()
 		}
 	})
-	return w.Store.ListByAudience(ctx, audience, opts...)
+	return w.Store.ListOver(ctx, audience, subject)
 }
 
 // writeOnFirstProofChain runs write once, when the first proof chain is built.

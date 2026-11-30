@@ -369,7 +369,10 @@ func (a *Authorizer) decide(ctx context.Context, log *zap.Logger, issuer did.DID
 	// change to what a key may do on a bucket withdraws the key's grants over
 	// it in the commit that makes the change, and revokes them. So an answer
 	// built from the state before a change carries grants the change
-	// revokes, and the gateway does not keep it.
+	// revokes, and the gateway does not keep it. The one answer that carries
+	// none is for a key whose actions on the bucket map to no Forge command,
+	// such as bucket configuration alone. That is safe only because the
+	// gateway decides no such action from its cache and always asks again.
 	tenantRec, err := a.tenants.Get(ctx, akRec.Tenant)
 	if err != nil {
 		log.Error("looking up tenant", zap.Error(err))

@@ -153,6 +153,27 @@ func TestDelegationStore(t *testing.T) {
 		require.Len(t, all, 5)
 	})
 
+	t.Run("ListOver returns the audience's delegations over the subject and the powerline ones", func(t *testing.T) {
+		issuer := testutil.RandomIssuer(t)
+		audience, subject := testutil.RandomDID(t), testutil.RandomDID(t)
+		over := makeDelegation(t, issuer, audience, subject, command.MustParse("/test/run"))
+		powerline := makeDelegation(t, issuer, audience, did.Undef, command.MustParse("/test/walk"))
+		elsewhere := makeDelegation(t, issuer, audience, testutil.RandomDID(t), command.MustParse("/test/run"))
+		someoneElse := makeDelegation(t, issuer, testutil.RandomDID(t), subject, command.MustParse("/test/run"))
+		require.NoError(t, s.PutBatch(t.Context(), []ucan.Delegation{over, powerline, elsewhere, someoneElse}))
+
+		got, err := s.ListOver(t.Context(), audience, subject)
+		require.NoError(t, err)
+		require.ElementsMatch(t, linkStrings([]ucan.Delegation{over, powerline}), linkStrings(got))
+
+		got, err = s.ListOver(t.Context(), testutil.RandomDID(t), subject)
+		require.NoError(t, err)
+		require.Empty(t, got)
+
+		_, err = s.ListOver(t.Context(), audience, did.Undef)
+		require.ErrorIs(t, err, store.ErrInvalidArgument)
+	})
+
 	t.Run("ProofChain builds bucket -> tenant -> access key chain", func(t *testing.T) {
 		bucketSigner := testutil.RandomIssuer(t)
 		tenantSigner := testutil.RandomIssuer(t)
