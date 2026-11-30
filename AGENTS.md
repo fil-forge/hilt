@@ -242,8 +242,7 @@ and `sprue` (the upload service; mirror its patterns where relevant).
   them in one read-only, repeatable-read snapshot (`pglock.ReadSnapshot`),
   so a task committing between two of its reads is seen by neither. Store
   reads go through `pglock.Reader`, which joins the transaction ctx carries.
-  Authorization and `/s3/bucket/info` read this way
-  (`auth.Authorizer.ReadSnapshot`).
+  Authorization reads this way.
 - **Tasks**: a handler reads through its stores and writes through
   `ex.Write`, with a `store.Statement` the store builds, so the write commits
   with the task; it never reads a row its own task wrote. A task's arguments
@@ -328,10 +327,9 @@ and `sprue` (the upload service; mirror its patterns where relevant).
   must decide cached requests on that S3 permission set: a delete changes the
   catalog, so the grants a write-locked key keeps carry the Forge commands an
   upload uses, and a proof chain alone does not tell the two apart.
-  `/s3/bucket/info` and `/s3/bucket/create` filter the permissions they
-  report the same way (`bucket.Service.permissionsUnderStatus`):
-  `/s3/bucket/info` reads the status in the snapshot it reads the key's
-  proof chains in, and `/s3/bucket/create` after the chains.
+  `/s3/bucket/create` filters the permissions it reports the same way
+  (`bucket.Service.permissionsUnderStatus`), reading the status after the
+  chains.
   Classification mirrors the gateway's router (`pkg/rpc/service/auth/operation.go`):
   `subresources` is S3's subresource vocabulary, each marked supported or
   not, and `bucketRoutes` / `objectRoutes` give the operation a supported
@@ -367,15 +365,6 @@ and `sprue` (the upload service; mirror its patterns where relevant).
   outlives the key. The gateway must authorize requests locally only on
   chains the access key issued, or these would stand in for a request's
   authority once the key expires.
-  `/s3/bucket/info` carries no
-  signed request, so it authorizes on the invocation issuer instead: the issuer
-  must be the provider of the bucket's tenant, and the access key in the
-  arguments must belong to that same tenant. It answers the proof chains from
-  the bucket root through the key's stored grants over the bucket, and a
-  principal-bound key's effective actions as its permissions, either kind's
-  reduced to what the tenant's status keeps, all read in one snapshot: a
-  change committing meanwhile leaves the answer the state before it, whose
-  grants the change has withdrawn and owes as revocations.
 - **Identities & keys**: tenants are secp256k1 → did:plc; access keys and buckets
   are ed25519 → did:key. Build issuers with `multikey.NewIssuer(did, signer)`. Bucket
   keys are **ephemeral** — used once to sign the bucket→tenant root delegation, then

@@ -36,13 +36,12 @@ func newRoutes(t *testing.T, id identity.Identity) []server.Route {
 
 	up, err := upload.NewClient(testutil.RandomDID(t), url.URL{Scheme: "http", Host: "sprue.test"}, testutil.RandomIssuer(t), upload.WithBaseProofs(delegationpostgres.New(pool)))
 	require.NoError(t, err)
-	buckets := bucketsvc.New(zap.NewNop(), az, bucketpostgres.New(pool), delegationpostgres.New(pool), accesskeypostgres.New(pool), tenantpostgres.New(pool), bucketpolicypostgres.New(pool), providerpostgres.New(pool), up, nil, nil)
+	buckets := bucketsvc.New(zap.NewNop(), az, bucketpostgres.New(pool), delegationpostgres.New(pool), tenantpostgres.New(pool), bucketpolicypostgres.New(pool), providerpostgres.New(pool), up, nil, nil)
 
 	return []server.Route{
 		rpc.NewAuthorizeRequestHandler(zap.NewNop(), az, delegationpostgres.New(pool)),
 		rpc.NewCreateBucketHandler(zap.NewNop(), buckets),
 		rpc.NewDeleteBucketHandler(zap.NewNop(), buckets),
-		rpc.NewBucketInfoHandler(zap.NewNop(), buckets),
 		rpc.NewListBucketsHandler(zap.NewNop(), buckets),
 		rpc.NewPolicyHandler(zap.NewNop(), buckets),
 		rpc.NewReportUsageHandler(zap.NewNop(), bucketpostgres.New(pool), usagepostgres.New(pool)),
@@ -68,7 +67,6 @@ func TestHandlerCommands(t *testing.T) {
 		"/s3/request/authorize",
 		"/s3/bucket/create",
 		"/s3/bucket/delete",
-		"/s3/bucket/info",
 		"/s3/bucket/list",
 		"/s3/bucket/policy",
 		"/s3/usage/report",

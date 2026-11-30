@@ -2,9 +2,7 @@
 // create (authenticate + create the bucket, its bucket→tenant root delegation, and
 // Sprue space, returning the access key's proof chains), delete (authenticate,
 // then a task on the tenant's queue that verifies the bucket is empty via Sprue
-// and tears it down), list, and info (a lookup returning proof chains,
-// authorized by the invocation issuer rather than by a signed request). It
-// returns the known errors in errors.go so handlers surface stable failure names;
+// and tears it down), and list. It returns the known errors in errors.go so handlers surface stable failure names;
 // unexpected failures are returned wrapped.
 package bucket
 
@@ -22,7 +20,6 @@ import (
 	"github.com/fil-forge/hilt/pkg/rpc/service/auth"
 	"github.com/fil-forge/hilt/pkg/sigv4"
 	"github.com/fil-forge/hilt/pkg/store"
-	"github.com/fil-forge/hilt/pkg/store/accesskey"
 	bucketstore "github.com/fil-forge/hilt/pkg/store/bucket"
 	bucketpolicystore "github.com/fil-forge/hilt/pkg/store/bucketpolicy"
 	delegationstore "github.com/fil-forge/hilt/pkg/store/delegation"
@@ -62,7 +59,6 @@ type Service struct {
 	authorizer  *auth.Authorizer
 	buckets     bucketstore.Store
 	delegations delegationstore.Store
-	accessKeys  accesskey.Store
 	tenants     tenantstore.Store
 	policies    bucketpolicystore.Store
 	providers   providerstore.Store
@@ -80,7 +76,6 @@ func New(
 	authorizer *auth.Authorizer,
 	buckets bucketstore.Store,
 	delegations delegationstore.Store,
-	accessKeys accesskey.Store,
 	tenants tenantstore.Store,
 	policies bucketpolicystore.Store,
 	providers providerstore.Store,
@@ -93,7 +88,6 @@ func New(
 		authorizer:   authorizer,
 		buckets:      buckets,
 		delegations:  delegations,
-		accessKeys:   accessKeys,
 		tenants:      tenants,
 		policies:     policies,
 		providers:    providers,
@@ -472,116 +466,4 @@ func (s *Service) List(ctx context.Context, issuer did.DID, args *s3bkt.ListArgu
 		})
 	}
 	return out, nil
-}
-
-// Info resolves the named bucket and returns its DID, the access key's permissions,
-// and the proof chains for the access key's delegations that reach the bucket.
-// It carries no signed S3 request, so there is no signature to authenticate:
-// what it checks is the caller, which must be the provider acting for the
-// bucket's tenant, and the access key, which must belong to that tenant.
-//
-// The permissions are those the tenant's status keeps
-// ([Service.permissionsUnderStatus]): a write-locked tenant's key is
-// reported its reads, listings and deletions, and a disabled tenant's key
-// none.
-//
-// Everything Info reads, it reads in one database snapshot
-// ([auth.Authorizer.ReadSnapshot]): the bucket, the key, the principal, the
-// policy, the key's grants and their chains, and the tenant's status. A
-// change to the tenant that commits while Info reads is seen by none of the
-// reads, so the answer is the state before it, whole: the permissions of the
-// status and the policy then, with the grants they gave the key, which the
-// change has withdrawn and is revoking. The gateway does not keep an answer
-// that names a revoked delegation, and drops one when the revocation
-// arrives.
-func (s *Service) Info(ctx context.Context, issuer did.DID, args *s3bkt.InfoArguments) (*s3bkt.InfoOK, []ucan.Delegation, error) {
-	var (
-		ok     *s3bkt.InfoOK
-		blocks []ucan.Delegation
-	)
-	err := s.authorizer.ReadSnapshot(ctx, func(ctx context.Context) error {
-		var err error
-		ok, blocks, err = s.info(ctx, issuer, args)
-		return err
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	return ok, blocks, nil
-}
-
-// info is [Service.Info], reading through ctx.
-func (s *Service) info(ctx context.Context, issuer did.DID, args *s3bkt.InfoArguments) (*s3bkt.InfoOK, []ucan.Delegation, error) {
-	b, err := s.buckets.GetByName(ctx, args.Name)
-	if errors.Is(err, store.ErrRecordNotFound) {
-		return nil, nil, fmt.Errorf("%w: %q", ErrUnknownBucket, args.Name)
-	} else if err != nil {
-		return nil, nil, fmt.Errorf("looking up bucket: %w", err)
-	}
-
-	// The proof chains this returns are the bucket tenant's, and a bucket is
-	// served by one provider, so the caller must be that provider — the same
-	// rule Authorize applies to the signature-bearing commands. A tenant is
-	// region-free, so the binding is the bucket's rather than the tenant's.
-	if issuer != b.Provider {
-		s.logger.Debug("rejecting bucket info not from the bucket's provider",
-			zap.Stringer("bucket", b.ID), zap.Stringer("issuer", issuer), zap.Stringer("provider", b.Provider))
-		return nil, nil, auth.ErrIssuerForbidden
-	}
-
-	akRec, err := s.accessKeys.Get(ctx, args.AccessKey)
-	if errors.Is(err, store.ErrRecordNotFound) {
-		return nil, nil, fmt.Errorf("%w: %q", ErrUnknownAccessKey, args.AccessKey)
-	} else if err != nil {
-		return nil, nil, fmt.Errorf("looking up access key: %w", err)
-	}
-	// An access key only ever reaches the buckets of its own tenant. A key from
-	// another tenant learns nothing about this one: the bucket is simply not its
-	// tenant's.
-	if akRec.Tenant != b.Tenant {
-		s.logger.Debug("rejecting access key from another tenant",
-			zap.Stringer("bucket", b.ID), zap.Stringer("accessKey", args.AccessKey))
-		return nil, nil, auth.ErrForeignBucket
-	}
-
-	// A service key carries its own permission set; a principal-bound key its
-	// principal's effective actions on the bucket, whose stored grants over the
-	// bucket are the commands those actions map to. A removed principal is an
-	// unknown key, and a bucket the principal cannot reach is unknown.
-	permissions := akRec.Permissions
-	if akRec.Principal != nil {
-		eff, err := s.authorizer.EffectiveActions(ctx, b.Tenant, *akRec.Principal, b.ID)
-		if errors.Is(err, auth.ErrUnknownAccessKey) {
-			return nil, nil, fmt.Errorf("%w: %s outlived its principal", ErrUnknownAccessKey, akRec.ID)
-		} else if err != nil {
-			return nil, nil, err
-		}
-		if len(eff) == 0 {
-			return nil, nil, fmt.Errorf("%w: %q is not within the principal's reach", ErrUnknownBucket, b.Name)
-		}
-		permissions = eff
-	}
-
-	proofSet, blocks, err := delegationstore.ProofChainsOver(ctx, s.delegations, args.AccessKey, b.ID)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	permissions, err = s.permissionsUnderStatus(ctx, b.Tenant, permissions)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	s.logger.Debug("bucket info",
-		zap.Stringer("bucket", b.ID),
-		zap.String("name", args.Name),
-		zap.Int("delegations", len(proofSet)),
-	)
-	return &s3bkt.InfoOK{
-		ID: b.ID,
-		Permissions: s3.PermissionSet{Entries: map[did.DID][]string{
-			args.AccessKey: permissions,
-		}},
-		Delegations: s3.ProofSet{Entries: proofSet},
-	}, blocks, nil
 }

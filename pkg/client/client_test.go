@@ -117,37 +117,6 @@ func TestClientCreateBucket(t *testing.T) {
 	require.True(t, found)
 }
 
-func TestClientBucketInfo(t *testing.T) {
-	hilt := testutil.RandomIssuer(t)
-	ingot := testutil.RandomIssuer(t)
-	bucketID := testutil.RandomDID(t)
-	accessKeyID := testutil.RandomDID(t)
-
-	attached, err := s3bkt.Info.Delegate(hilt, ingot.DID(), hilt.DID())
-	require.NoError(t, err)
-
-	var gotArgs *s3bkt.InfoArguments
-	srv := server.NewHTTP(hilt)
-	srv.Handle(s3bkt.Info.Command, s3bkt.Info.Handler(
-		func(req *binding.Request[*s3bkt.InfoArguments], res *binding.Response[*s3bkt.InfoOK]) error {
-			gotArgs = req.Task().Arguments()
-			if err := res.SetMetadata(container.New(container.WithDelegations(attached))); err != nil {
-				return err
-			}
-			return res.SetSuccess(&s3bkt.InfoOK{ID: bucketID})
-		}))
-
-	c := newHiltClient(t, hilt, srv, ingot, rootProofs(t, s3bkt.Info, hilt, ingot.DID()))
-	ok, ctr, err := c.BucketInfo(t.Context(), "mybucket", accessKeyID)
-	require.NoError(t, err)
-
-	require.Equal(t, bucketID, ok.ID)
-	require.Equal(t, "mybucket", gotArgs.Name)
-	require.Equal(t, accessKeyID, gotArgs.AccessKey)
-	_, found := ctr.Delegation(attached.Link())
-	require.True(t, found)
-}
-
 func TestClientListBuckets(t *testing.T) {
 	hilt := testutil.RandomIssuer(t)
 	ingot := testutil.RandomIssuer(t)

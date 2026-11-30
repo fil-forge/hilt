@@ -80,8 +80,8 @@ func WithProofs(proofs ucanlib.ProofStore) MethodOption {
 
 // Client invokes Hilt's S3 UCAN RPC commands (the caller is typically Ingot).
 // Construct it with [New]; each method invokes one /s3/* command. Commands whose
-// result carries re-delegated proof chains (AuthorizeRequest, CreateBucket,
-// BucketInfo) also return the response container so the caller can extract the
+// result carries re-delegated proof chains (AuthorizeRequest, CreateBucket)
+// also return the response container so the caller can extract the
 // delegation blocks via [ucan.Container.Delegations].
 type Client struct {
 	ServiceID did.DID            // Hilt's DID (invocation subject + audience)
@@ -147,12 +147,6 @@ func (c *Client) CreateBucket(ctx context.Context, req s3.Request, opts ...Metho
 func (c *Client) PolicyDocument(ctx context.Context, req s3.Request, body []byte, opts ...MethodOption) (*s3bkt.PolicyOK, error) {
 	ok, _, err := invoke(ctx, c, s3bkt.Policy, &s3bkt.PolicyArguments{Request: req, Body: body}, opts...)
 	return ok, err
-}
-
-// BucketInfo invokes /s3/bucket/info for the named bucket and access key. The
-// returned container carries the bucket→access-key delegation chains.
-func (c *Client) BucketInfo(ctx context.Context, name string, accessKey did.DID, opts ...MethodOption) (*s3bkt.InfoOK, ucan.Container, error) {
-	return invoke(ctx, c, s3bkt.Info, &s3bkt.InfoArguments{Name: name, AccessKey: accessKey}, opts...)
 }
 
 // DeleteBucket invokes /s3/bucket/delete. It returns no delegations.

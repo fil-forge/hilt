@@ -91,7 +91,6 @@ func bucketFailure(res failer, err error) error {
 		errors.Is(err, bucketsvc.ErrBucketAlreadyOwned),
 		errors.Is(err, bucketsvc.ErrBucketNotEmpty),
 		errors.Is(err, bucketsvc.ErrUnknownBucket),
-		errors.Is(err, bucketsvc.ErrUnknownAccessKey),
 		errors.Is(err, bucketsvc.ErrInvalidArgument),
 		// A PutBucketPolicy body that does not decode or may not be stored,
 		// under InvalidBucketPolicy.

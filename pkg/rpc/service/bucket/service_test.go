@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,7 +15,6 @@ import (
 
 	bucketpolicysvc "github.com/fil-forge/hilt/pkg/api/service/bucketpolicy"
 	"github.com/fil-forge/hilt/pkg/client/upload"
-	"github.com/fil-forge/hilt/pkg/grant"
 	"github.com/fil-forge/hilt/pkg/rpc/service/auth"
 	bucketsvc "github.com/fil-forge/hilt/pkg/rpc/service/bucket"
 	"github.com/fil-forge/hilt/pkg/sigv4"
@@ -34,7 +32,6 @@ import (
 	revocationpostgres "github.com/fil-forge/hilt/pkg/store/revocation/postgres"
 	"github.com/fil-forge/hilt/pkg/store/tenant"
 	tenantpostgres "github.com/fil-forge/hilt/pkg/store/tenant/postgres"
-	"github.com/fil-forge/hilt/pkg/tasks/tenantqueue"
 	"github.com/fil-forge/hilt/pkg/vault"
 	vaultmemory "github.com/fil-forge/hilt/pkg/vault/memory"
 	"github.com/fil-forge/libforge/commands/content"
@@ -182,7 +179,7 @@ func TestCreate(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, delegations.PutBatch(ctx, []ucan.Delegation{powerline}))
 		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets)
-		return bucketsvc.New(zap.NewNop(), az, buckets, delegations, accessKeys, tenants, policies, providers, sprue, nil, nil), buckets, tenants
+		return bucketsvc.New(zap.NewNop(), az, buckets, delegations, tenants, policies, providers, sprue, nil, nil), buckets, tenants
 	}
 
 	args := func() *s3bkt.CreateArguments {
@@ -303,42 +300,6 @@ func (f failingListDelegations) ListByAudience(context.Context, did.DID, ...stor
 	return store.Page[ucan.Delegation]{}, f.err
 }
 
-// writeOnFirstList runs write once, when the delegations are listed. Info
-// lists them after it has read the effective actions, so a policy write put
-// here lands wholly between the two reads.
-type writeOnFirstList struct {
-	delegationstore.Store
-	once  sync.Once
-	write func()
-}
-
-func (w *writeOnFirstList) ListOver(ctx context.Context, audience, subject did.DID) ([]ucan.Delegation, error) {
-	w.once.Do(func() {
-		if w.write != nil {
-			w.write()
-		}
-	})
-	return w.Store.ListOver(ctx, audience, subject)
-}
-
-// writeOnFirstProofChain runs write once, when the first proof chain is built.
-// Info builds the chains after it has listed the delegations, so a policy write
-// put here lands between the listing and the chain reads.
-type writeOnFirstProofChain struct {
-	delegationstore.Store
-	once  sync.Once
-	write func()
-}
-
-func (w *writeOnFirstProofChain) ProofChain(ctx context.Context, aud did.DID, cmd ucan.Command, sub did.DID) ([]ucan.Delegation, []cid.Cid, error) {
-	w.once.Do(func() {
-		if w.write != nil {
-			w.write()
-		}
-	})
-	return w.Store.ProofChain(ctx, aud, cmd, sub)
-}
-
 // gatedSwarf is a revocation service that refuses every publish while
 // holding is set, so a test can look at the revocations owed first.
 type gatedSwarf struct {
@@ -456,7 +417,7 @@ func TestDelete(t *testing.T) {
 			auth.WithTenantChanges(runner), auth.WithSnapshots(pglock.NewSnapshots(pool)))
 		policyWrites := bucketpolicysvc.New(zap.NewNop(), tenants, buckets, principals, policies, runner)
 		return deleteDeps{
-			svc:          bucketsvc.New(zap.NewNop(), az, buckets, delegations, accessKeys, tenants, policies, providers, sprue, policyWrites, runner),
+			svc:          bucketsvc.New(zap.NewNop(), az, buckets, delegations, tenants, policies, providers, sprue, policyWrites, runner),
 			runner:       runner,
 			pool:         pool,
 			buckets:      buckets,
@@ -661,7 +622,7 @@ func TestList(t *testing.T) {
 		require.NoError(t, tenants.Add(ctx, tenantID, "tenant-1", tenant.Active))
 		seedKey(t, accessKeys, secrets, delegations, principals, signer, tenantID, perms, principalBound)
 		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets)
-		return bucketsvc.New(zap.NewNop(), az, buckets, delegations, accessKeys, tenants, policies, providers, &fakeSprue{}, nil, nil), buckets, tenantID
+		return bucketsvc.New(zap.NewNop(), az, buckets, delegations, tenants, policies, providers, &fakeSprue{}, nil, nil), buckets, tenantID
 	}
 
 	// listArgs presigns a ListBuckets request; extra ListBuckets query params
@@ -819,269 +780,4 @@ func TestList(t *testing.T) {
 		_, err := svc.List(ctx, providerID, args)
 		require.ErrorIs(t, err, bucketsvc.ErrOperationMismatch)
 	})
-}
-
-func TestInfo(t *testing.T) {
-	ctx := t.Context()
-	const bucketName = "infobucket"
-
-	akSigner, err := ed25519.Generate()
-	require.NoError(t, err)
-	akDID := akSigner.KeyDID()
-	tenantSigner, err := secp256k1.Generate()
-	require.NoError(t, err)
-	tenantID := tenantSigner.KeyDID()
-	bucketSigner, err := ed25519.Generate()
-	require.NoError(t, err)
-	bucketID := bucketSigner.KeyDID()
-	providerID := testutil.RandomDID(t)
-
-	// setup seeds a tenant belonging to providerID, its bucket, a credential (a
-	// service credential unless principalBound), a bucket→tenant root, and either
-	// a tenant→credential grant with the given subject (did.DID{} = powerline) or,
-	// for a principal-bound key, its grants over the bucket. Each wrap decorates
-	// the delegation store the service reads through. It also returns a
-	// function that adds a key belonging to another tenant.
-	setup := func(t *testing.T, perms []string, principalBound bool, grantSubject did.DID) (*bucketsvc.Service, *pgxpool.Pool, ucan.Delegation, func(t *testing.T) did.DID) {
-		t.Helper()
-		pool := htestutil.PostgresOrSkip(t)
-		accessKeys, buckets, delegations := accesskeypostgres.New(pool), bucketpostgres.New(pool), delegationpostgres.New(pool)
-		tenants := tenantpostgres.New(pool)
-		principals, policies := principalpostgres.New(pool), bucketpolicypostgres.New(pool)
-		require.NoError(t, tenants.Add(ctx, tenantID, "tenant-1", tenant.Active))
-		// A principal-bound key holds the grants its policy maps to over the
-		// bucket, issued as the tenant.
-		var grants []ucan.Delegation
-		if principalBound {
-			grants, err = grant.Issue(multikey.NewIssuer(tenantID, tenantSigner), akDID, []did.DID{bucketID}, []string{"s3:GetObject", "s3:ListBucket"}, nil)
-			require.NoError(t, err)
-		}
-		seedKey(t, accessKeys, vaultmemory.New(), delegations, principals, akSigner, tenantID, perms, principalBound, grants...)
-		providers := providerpostgres.New(pool)
-		require.NoError(t, providers.Add(ctx, providerID, "us-west-2", nil))
-		require.NoError(t, buckets.Add(ctx, bucketID, tenantID, providerID, bucketName))
-		root, err := delegation.Delegate(multikey.NewIssuer(bucketID, bucketSigner), tenantID, bucketID, command.Top(), delegation.WithNoExpiration())
-		require.NoError(t, err)
-		// seedKey stored a principal-bound key's grants over the bucket; a
-		// service credential holds the tenant's grant over grantSubject instead.
-		held := []ucan.Delegation{root}
-		if !principalBound {
-			grant, err := delegation.Delegate(multikey.NewIssuer(tenantID, tenantSigner), akDID, grantSubject, content.Retrieve.Command)
-			require.NoError(t, err)
-			held = append(held, grant)
-		}
-		require.NoError(t, delegations.PutBatch(ctx, held))
-		// Info reads a principal-bound key's principal and policy through the
-		// authorizer, so it shares the stores the test seeds.
-		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), vaultmemory.New(),
-			auth.WithSnapshots(pglock.NewSnapshots(pool)))
-		addForeignKey := func(t *testing.T) did.DID {
-			t.Helper()
-			other, foreign := testutil.RandomDID(t), testutil.RandomDID(t)
-			require.NoError(t, tenants.Add(ctx, other, "tenant-2", tenant.Active))
-			require.NoError(t, accessKeys.Add(ctx, accesskey.Input{ID: foreign, Tenant: other, Name: "k2", Permissions: []string{"s3:GetObject"}}))
-			return foreign
-		}
-		return bucketsvc.New(zap.NewNop(), az, buckets, delegations, accessKeys, tenants, policies, providers, &fakeSprue{}, nil, nil), pool, root, addForeignKey
-	}
-
-	// grantPolicy stores a policy allowing "user-1" the given actions on the bucket.
-	grantPolicy := func(t *testing.T, pool *pgxpool.Pool, actions ...string) {
-		t.Helper()
-		htestutil.PutPolicy(t, pool, tenantID, bucketID, s3bkt.PolicyDocument{Version: s3bkt.Version2012, Statements: []s3bkt.Statement{{
-			Effect:    s3bkt.Allow,
-			Principal: s3bkt.Only("user-1"),
-			Actions:   s3bkt.NewStringSet(actions...),
-			Resources: s3bkt.NewStringSet(s3bkt.BucketARN("photos"), s3bkt.ObjectsARN("photos")),
-		}}})
-	}
-
-	t.Run("returns the bucket, permissions, and delegation chain", func(t *testing.T) {
-		svc, _, _, _ := setup(t, allPerms, false, did.DID{}) // powerline grant reaches the bucket
-		ok, blocks, err := svc.Info(ctx, providerID, &s3bkt.InfoArguments{Name: bucketName, AccessKey: akDID})
-		require.NoError(t, err)
-		require.Equal(t, bucketID, ok.ID)
-		// A service key carries its own permission set.
-		require.Equal(t, allPerms, ok.Permissions.Entries[akDID])
-		require.Len(t, blocks, 2)
-	})
-
-	t.Run("rejects an unknown bucket", func(t *testing.T) {
-		svc, _, _, _ := setup(t, allPerms, false, did.DID{})
-		_, _, err := svc.Info(ctx, providerID, &s3bkt.InfoArguments{Name: "nope", AccessKey: akDID})
-		require.ErrorIs(t, err, bucketsvc.ErrUnknownBucket)
-	})
-
-	t.Run("rejects an issuer that is not the tenant's provider", func(t *testing.T) {
-		svc, _, _, _ := setup(t, allPerms, false, did.DID{})
-		_, _, err := svc.Info(ctx, testutil.RandomDID(t), &s3bkt.InfoArguments{Name: bucketName, AccessKey: akDID})
-		require.ErrorIs(t, err, auth.ErrIssuerForbidden)
-	})
-
-	t.Run("rejects an access key belonging to another tenant", func(t *testing.T) {
-		svc, _, _, addForeignKey := setup(t, allPerms, false, did.DID{})
-		foreign := addForeignKey(t)
-		_, _, err := svc.Info(ctx, providerID, &s3bkt.InfoArguments{Name: bucketName, AccessKey: foreign})
-		require.ErrorIs(t, err, auth.ErrForeignBucket)
-	})
-
-	t.Run("rejects an unknown access key", func(t *testing.T) {
-		svc, _, _, _ := setup(t, allPerms, false, did.DID{})
-		_, _, err := svc.Info(ctx, providerID, &s3bkt.InfoArguments{Name: bucketName, AccessKey: testutil.RandomDID(t)})
-		require.ErrorIs(t, err, bucketsvc.ErrUnknownAccessKey)
-	})
-
-	t.Run("a principal-bound key gets its effective set and the chains through its grants", func(t *testing.T) {
-		svc, pool, root, _ := setup(t, nil, true, did.DID{})
-		grantPolicy(t, pool, "s3:GetObject", "s3:ListBucket")
-
-		ok, blocks, err := svc.Info(ctx, providerID, &s3bkt.InfoArguments{Name: bucketName, AccessKey: akDID})
-		require.NoError(t, err)
-		require.Equal(t, bucketID, ok.ID)
-		require.Equal(t, []string{"s3:GetObject", "s3:ListBucket"}, ok.Permissions.Entries[akDID])
-
-		// The chain runs from the bucket root through the tenant's grant to the
-		// key, as a service key scoped to the bucket has it.
-		require.Len(t, blocks, 2)
-		var held ucan.Delegation
-		for _, d := range blocks {
-			if d.Link() != root.Link() {
-				held = d
-			}
-		}
-		require.NotNil(t, held)
-		require.Equal(t, akDID, held.Audience())
-		require.Equal(t, bucketID, held.Subject())
-		require.Equal(t, content.Retrieve.Command.String(), held.Command().String())
-		require.Equal(t, map[cid.Cid][]cid.Cid{held.Link(): {root.Link(), held.Link()}}, ok.Delegations.Entries)
-	})
-
-	t.Run("a bucket outside the principal's reach is unknown", func(t *testing.T) {
-		svc, _, _, _ := setup(t, nil, true, did.DID{}) // no policy at all
-		_, _, err := svc.Info(ctx, providerID, &s3bkt.InfoArguments{Name: bucketName, AccessKey: akDID})
-		require.ErrorIs(t, err, bucketsvc.ErrUnknownBucket)
-	})
-
-	t.Run("returns empty delegations when no grant reaches the bucket", func(t *testing.T) {
-		svc, _, _, _ := setup(t, allPerms, false, testutil.RandomDID(t)) // grant scoped to a different bucket
-		ok, blocks, err := svc.Info(ctx, providerID, &s3bkt.InfoArguments{Name: bucketName, AccessKey: akDID})
-		require.NoError(t, err)
-		require.Empty(t, ok.Delegations.Entries)
-		require.Empty(t, blocks)
-	})
-}
-
-// TestInfoAcrossAPolicyWrite commits a policy write that narrows a
-// principal's actions on the bucket while Info is between two of its reads:
-// after it has read the effective actions and before it lists the key's
-// grants, or after it has listed them and before it builds their chains.
-// Both s3:GetObject and s3:ListBucket map to /content/retrieve, so pairing
-// the old actions with the new grants would report a permission the write
-// removed over a chain that still serves it. Info reads in one snapshot, so
-// it answers the state before the write, whole: the old actions over the old
-// grants, which the write withdrew and owes as revocations.
-func TestInfoAcrossAPolicyWrite(t *testing.T) {
-	for name, hook := range map[string]func(s delegationstore.Store, write func()) delegationstore.Store{
-		"before the grants are listed": func(s delegationstore.Store, write func()) delegationstore.Store {
-			return &writeOnFirstList{Store: s, write: write}
-		},
-		"before the chains are built": func(s delegationstore.Store, write func()) delegationstore.Store {
-			return &writeOnFirstProofChain{Store: s, write: write}
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			infoAcrossAPolicyWrite(t, hook)
-		})
-	}
-}
-
-func infoAcrossAPolicyWrite(t *testing.T, straddle func(s delegationstore.Store, write func()) delegationstore.Store) {
-	pool := htestutil.PostgresOrSkip(t)
-	ctx := t.Context()
-	principals, policies := principalpostgres.New(pool), bucketpolicypostgres.New(pool)
-	tenants, buckets, delegations := tenantpostgres.New(pool), bucketpostgres.New(pool), delegationpostgres.New(pool)
-	accessKeys, providers, owed := accesskeypostgres.New(pool), providerpostgres.New(pool), revocationpostgres.New(pool)
-	secrets := vaultmemory.New()
-
-	akSigner, err := ed25519.Generate()
-	require.NoError(t, err)
-	akDID := akSigner.KeyDID()
-	tenantSigner, err := secp256k1.Generate()
-	require.NoError(t, err)
-	tenantID := tenantSigner.KeyDID()
-	require.NoError(t, secrets.Write(ctx, vault.TenantKeyPath(tenantID), tenantSigner.Bytes()))
-	bucketSigner, err := ed25519.Generate()
-	require.NoError(t, err)
-	bucketID := bucketSigner.KeyDID()
-	providerID := testutil.RandomDID(t)
-	const bucketName = "infowrite"
-
-	require.NoError(t, providers.Add(ctx, providerID, "us-west-2", nil))
-	require.NoError(t, tenants.Add(ctx, tenantID, "ext-"+tenantID.String(), tenant.Active))
-	require.NoError(t, buckets.Add(ctx, bucketID, tenantID, providerID, bucketName))
-	root, err := delegation.Delegate(multikey.NewIssuer(bucketID, bucketSigner), tenantID, bucketID, command.Top(), delegation.WithNoExpiration())
-	require.NoError(t, err)
-	require.NoError(t, delegations.PutBatch(ctx, []ucan.Delegation{root}))
-
-	statement := func(actions ...string) s3bkt.PolicyDocument {
-		return s3bkt.PolicyDocument{Version: s3bkt.Version2012, Statements: []s3bkt.Statement{{Effect: s3bkt.Allow, Principal: s3bkt.Only("user-1"), Actions: s3bkt.NewStringSet(actions...), Resources: s3bkt.NewStringSet(s3bkt.BucketARN(bucketName), s3bkt.ObjectsARN(bucketName))}}}
-	}
-	// The key and the policy are made through the services, so the key
-	// holds the grants of the policy.
-	swarf := &htestutil.FakeSwarf{}
-	runner := htestutil.StartServiceTasks(t, pool, secrets, swarf)
-	policyWrites := bucketpolicysvc.New(zap.NewNop(), tenants, buckets, principals, policies, runner)
-	require.NoError(t, principals.Add(ctx, tenantID, "user-1"))
-	_, _, err = policyWrites.Write(ctx, tenantID, bucketID, bucketName, statement("s3:GetObject", "s3:ListBucket"))
-	require.NoError(t, err)
-	principal := "user-1"
-	require.NoError(t, secrets.Write(ctx, vault.AccessKeyPath(tenantID, akDID), akSigner.Bytes()))
-	spec, err := tenantqueue.CreateKeySpec(accesskey.Input{ID: akDID, Tenant: tenantID, Name: "k1", Principal: &principal})
-	require.NoError(t, err)
-	_, err = runner.Run(ctx, spec)
-	require.NoError(t, err)
-	page, err := delegations.ListByAudience(ctx, akDID)
-	require.NoError(t, err)
-	before := page.Results
-	require.NotEmpty(t, before)
-
-	reads := straddle(delegations, func() {
-		_, _, err := policyWrites.Write(context.Background(), tenantID, bucketID, bucketName, statement("s3:ListBucket"))
-		require.NoError(t, err)
-	})
-	az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets,
-		auth.WithSnapshots(pglock.NewSnapshots(pool)))
-	svc := bucketsvc.New(zap.NewNop(), az, buckets, reads, accessKeys, tenants, policies, providers, &fakeSprue{}, policyWrites, runner)
-
-	ok, _, err := svc.Info(ctx, providerID, &s3bkt.InfoArguments{Name: bucketName, AccessKey: akDID})
-	require.NoError(t, err)
-	require.Equal(t, []string{"s3:GetObject", "s3:ListBucket"}, ok.Permissions.Entries[akDID], "the actions before the write")
-	var answered []cid.Cid
-	for link := range ok.Delegations.Entries {
-		answered = append(answered, link)
-	}
-	var held []cid.Cid
-	for _, d := range before {
-		held = append(held, d.Link())
-	}
-	require.ElementsMatch(t, held, answered, "the grants before the write")
-
-	// Those grants are the ones the write withdrew: every one is owed or,
-	// once the revocation queue has run, published, so the gateway is told
-	// to drop an answer that names them.
-	dels, err := owed.Oldest(ctx, tenantID, 100)
-	require.NoError(t, err)
-	withdrawn := swarf.Revoked()
-	for _, d := range dels {
-		withdrawn = append(withdrawn, d.Link())
-	}
-	require.Subset(t, withdrawn, held)
-
-	// The next call answers the state the write left.
-	ok, _, err = svc.Info(ctx, providerID, &s3bkt.InfoArguments{Name: bucketName, AccessKey: akDID})
-	require.NoError(t, err)
-	require.Equal(t, []string{"s3:ListBucket"}, ok.Permissions.Entries[akDID])
-	for link := range ok.Delegations.Entries {
-		require.NotContains(t, held, link)
-	}
 }
