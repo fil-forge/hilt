@@ -311,9 +311,10 @@ and `sprue` (the upload service; mirror its patterns where relevant).
   (`auth.WithSnapshots`): the key again, so a key a change deleted is
   refused, the tenant, the provider, the buckets, the principal and the
   policies. A change committing during those reads is seen by none of them,
-  so the decision is the state before it, whole. The authorize handler
-  reads the key's stored grants over each bucket in the same snapshot
-  (`auth.ReadAlso`) and answers with them and the bucket's root. Every
+  so the decision is the state before it, whole. `Authorize` reads the
+  key's stored grants over each bucket the request acts on in the same
+  snapshot and returns them with the decision (`AuthorizedRequest.Grants`);
+  the authorize handler answers with them and the bucket's root. Every
   change to what a key may do on a bucket withdraws the key's grants over it
   in its commit and revokes them, so an answer built just before a change
   carries grants the change revokes, and the gateway does not keep it.

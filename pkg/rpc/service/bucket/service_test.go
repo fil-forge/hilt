@@ -181,7 +181,7 @@ func TestCreate(t *testing.T) {
 		powerline, err := delegation.Delegate(multikey.NewIssuer(tenantID, tenantSigner), akDID, did.DID{}, content.Retrieve.Command)
 		require.NoError(t, err)
 		require.NoError(t, delegations.PutBatch(ctx, []ucan.Delegation{powerline}))
-		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, secrets)
+		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets)
 		return bucketsvc.New(zap.NewNop(), az, buckets, delegations, accessKeys, tenants, policies, providers, sprue, nil, nil), buckets, tenants
 	}
 
@@ -452,7 +452,7 @@ func TestDelete(t *testing.T) {
 
 		swarf := &gatedSwarf{}
 		runner := htestutil.StartServiceTasks(t, pool, secrets, swarf)
-		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, secrets,
+		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets,
 			auth.WithTenantChanges(runner), auth.WithSnapshots(pglock.NewSnapshots(pool)))
 		policyWrites := bucketpolicysvc.New(zap.NewNop(), tenants, buckets, principals, policies, runner)
 		return deleteDeps{
@@ -660,7 +660,7 @@ func TestList(t *testing.T) {
 		tenantID := testutil.RandomDID(t)
 		require.NoError(t, tenants.Add(ctx, tenantID, "tenant-1", tenant.Active))
 		seedKey(t, accessKeys, secrets, delegations, principals, signer, tenantID, perms, principalBound)
-		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, secrets)
+		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets)
 		return bucketsvc.New(zap.NewNop(), az, buckets, delegations, accessKeys, tenants, policies, providers, &fakeSprue{}, nil, nil), buckets, tenantID
 	}
 
@@ -873,7 +873,7 @@ func TestInfo(t *testing.T) {
 		require.NoError(t, delegations.PutBatch(ctx, held))
 		// Info reads a principal-bound key's principal and policy through the
 		// authorizer, so it shares the stores the test seeds.
-		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, vaultmemory.New(),
+		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), vaultmemory.New(),
 			auth.WithSnapshots(pglock.NewSnapshots(pool)))
 		addForeignKey := func(t *testing.T) did.DID {
 			t.Helper()
@@ -1049,7 +1049,7 @@ func infoAcrossAPolicyWrite(t *testing.T, straddle func(s delegationstore.Store,
 		_, _, err := policyWrites.Write(context.Background(), tenantID, bucketID, bucketName, statement("s3:ListBucket"))
 		require.NoError(t, err)
 	})
-	az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, secrets,
+	az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets,
 		auth.WithSnapshots(pglock.NewSnapshots(pool)))
 	svc := bucketsvc.New(zap.NewNop(), az, buckets, reads, accessKeys, tenants, policies, providers, &fakeSprue{}, policyWrites, runner)
 

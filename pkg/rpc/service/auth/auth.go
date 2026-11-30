@@ -12,6 +12,7 @@ import (
 	"time"
 
 	s3bkt "github.com/fil-forge/libforge/commands/s3/bucket"
+	"github.com/ipfs/go-cid"
 
 	"github.com/fil-forge/hilt/pkg/bucketpolicy"
 	"github.com/fil-forge/hilt/pkg/grant"
@@ -21,6 +22,7 @@ import (
 	"github.com/fil-forge/hilt/pkg/store/accesskey"
 	"github.com/fil-forge/hilt/pkg/store/bucket"
 	bucketpolicystore "github.com/fil-forge/hilt/pkg/store/bucketpolicy"
+	delegationstore "github.com/fil-forge/hilt/pkg/store/delegation"
 	principalstore "github.com/fil-forge/hilt/pkg/store/principal"
 	"github.com/fil-forge/hilt/pkg/store/provider"
 	"github.com/fil-forge/hilt/pkg/store/tenant"
@@ -77,6 +79,27 @@ type AuthorizedRequest struct {
 	// Signed is the parsed, verified request signature. Handlers use it to derive
 	// the verification key and to inspect the requested action.
 	Signed *sigv4.SignedRequest
+	// Grants are the access key's stored grants over Bucket and SourceBucket,
+	// with their chains from each bucket's root delegation, read in the
+	// snapshot the decision is read in. Every change to what a key may do on
+	// a bucket revokes the key's grants over it, so a gateway that holds an
+	// answer carrying them can tell, from their revocation, that the answer
+	// is out of date. Empty when the request names no bucket.
+	Grants Grants
+}
+
+// Grants are delegations with the chains they rest on.
+type Grants struct {
+	// Chains maps each grant's CID to the links of its chain, from the
+	// bucket's root delegation down to the grant.
+	Chains map[cid.Cid][]cid.Cid
+	// Delegations are every delegation the chains use, each once.
+	Delegations []ucan.Delegation
+}
+
+// Has reports whether d is among the delegations.
+func (g Grants) Has(d ucan.Delegation) bool {
+	return slices.ContainsFunc(g.Delegations, func(x ucan.Delegation) bool { return x.Link() == d.Link() })
 }
 
 // Authorizer authenticates and authorizes S3 RPC requests. It is the shared
@@ -89,7 +112,10 @@ type Authorizer struct {
 	buckets    bucket.Store
 	principals principalstore.Store
 	policies   bucketpolicystore.Store
-	secrets    vault.Vault
+	// delegations holds the access keys' grants, which an authorized request
+	// carries.
+	delegations delegationstore.Store
+	secrets     vault.Vault
 	// changes finds and waits for the queued changes to a tenant's authority.
 	// Nil skips the wait.
 	changes TenantChanges
@@ -144,18 +170,20 @@ func NewAuthorizer(
 	buckets bucket.Store,
 	principals principalstore.Store,
 	policies bucketpolicystore.Store,
+	delegations delegationstore.Store,
 	secrets vault.Vault,
 	opts ...Option,
 ) *Authorizer {
 	a := &Authorizer{
-		logger:     logger,
-		accessKeys: accessKeys,
-		tenants:    tenants,
-		providers:  providers,
-		buckets:    buckets,
-		principals: principals,
-		policies:   policies,
-		secrets:    secrets,
+		logger:      logger,
+		accessKeys:  accessKeys,
+		tenants:     tenants,
+		providers:   providers,
+		buckets:     buckets,
+		principals:  principals,
+		policies:    policies,
+		delegations: delegations,
+		secrets:     secrets,
 	}
 	for _, opt := range opts {
 		opt(a)
@@ -198,17 +226,13 @@ func NewAuthorizer(
 // deleted meanwhile is [ErrUnknownAccessKey], the tenant, the provider, the
 // buckets, the principal and the policies. A change submitted after the wait
 // can commit while Authorize reads, and is seen by none of those reads, so
-// the decision is the one the state before it gives, whole. A handler that
-// answers with more of that state, such as the key's stored grants, reads
-// it in the same snapshot ([ReadAlso]).
+// the decision is the one the state before it gives, whole. The key's stored
+// grants over the buckets the request acts on are read in the same snapshot
+// and returned with the decision ([AuthorizedRequest.Grants]).
 //
 // Note that the caller must still check the operation matches the handler's
 // operation: Authorize decides any operation, and a handler serves one.
-func (a *Authorizer) Authorize(ctx context.Context, issuer did.DID, req s3.Request, opts ...AuthorizeOption) (*AuthorizedRequest, error) {
-	var cfg authorizeConfig
-	for _, opt := range opts {
-		opt(&cfg)
-	}
+func (a *Authorizer) Authorize(ctx context.Context, issuer did.DID, req s3.Request) (*AuthorizedRequest, error) {
 	sr, err := sigv4.Parse(sigv4.Request{
 		Method:  req.Method,
 		Headers: req.Headers,
@@ -270,10 +294,11 @@ func (a *Authorizer) Authorize(ctx context.Context, issuer did.DID, req s3.Reque
 	err = a.ReadSnapshot(ctx, func(ctx context.Context) error {
 		var err error
 		out, err = a.decide(ctx, log, issuer, req, sr, accessKeyID)
-		if err != nil || cfg.readAlso == nil {
+		if err != nil {
 			return err
 		}
-		return cfg.readAlso(ctx, out)
+		out.Grants, err = a.grants(ctx, out)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -281,19 +306,32 @@ func (a *Authorizer) Authorize(ctx context.Context, issuer did.DID, req s3.Reque
 	return out, nil
 }
 
-// AuthorizeOption configures one call of [Authorizer.Authorize].
-type AuthorizeOption func(*authorizeConfig)
-
-type authorizeConfig struct {
-	readAlso func(ctx context.Context, authz *AuthorizedRequest) error
-}
-
-// ReadAlso makes [Authorizer.Authorize] call read once it has authorized the
-// request, with ctx carrying the snapshot the decision was read in, so that
-// what read reads is of the state the decision was made from. An error from
-// read is Authorize's.
-func ReadAlso(read func(ctx context.Context, authz *AuthorizedRequest) error) AuthorizeOption {
-	return func(c *authorizeConfig) { c.readAlso = read }
+// grants reads the access key's grants over the buckets the request acts on.
+func (a *Authorizer) grants(ctx context.Context, authz *AuthorizedRequest) (Grants, error) {
+	var out Grants
+	seen := map[cid.Cid]bool{}
+	for _, b := range []*bucket.Record{authz.Bucket, authz.SourceBucket} {
+		if b == nil {
+			continue
+		}
+		chains, blocks, err := delegationstore.GrantChains(ctx, a.delegations, authz.AccessKey.ID, b.ID)
+		if err != nil {
+			return Grants{}, fmt.Errorf("reading the access key's grants over %s: %w", b.ID, err)
+		}
+		if out.Chains == nil {
+			out.Chains = map[cid.Cid][]cid.Cid{}
+		}
+		for link, chain := range chains {
+			out.Chains[link] = chain
+		}
+		for _, d := range blocks {
+			if !seen[d.Link()] {
+				seen[d.Link()] = true
+				out.Delegations = append(out.Delegations, d)
+			}
+		}
+	}
+	return out, nil
 }
 
 // ReadSnapshot runs fn with ctx carrying one read snapshot of the database,
@@ -326,8 +364,8 @@ func (a *Authorizer) decide(ctx context.Context, log *zap.Logger, issuer did.DID
 
 	// The status, and everything else decide reads, is read in the snapshot,
 	// so a change that commits while decide runs leaves the decision as the
-	// state before it gives. The authorize handler reads the key's stored
-	// grants in the same snapshot ([ReadAlso]) and answers with them. Every
+	// state before it gives. The key's stored grants are read in the same
+	// snapshot, after the decision, and returned with it. Every
 	// change to what a key may do on a bucket withdraws the key's grants over
 	// it in the commit that makes the change, and revokes them. So an answer
 	// built from the state before a change carries grants the change

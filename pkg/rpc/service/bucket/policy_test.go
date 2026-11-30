@@ -75,7 +75,7 @@ func TestPolicy(t *testing.T) {
 		require.NoError(t, buckets.Add(ctx, bucketID, tenantID, providerID, bucketName))
 		seedKey(t, accessKeys, secrets, delegations, principals, akSigner, tenantID, perms, principalBound)
 		require.NoError(t, secrets.Write(ctx, vault.TenantKeyPath(tenantID), tenantSigner.Bytes()))
-		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, secrets)
+		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets)
 		swarf := &htestutil.FakeSwarf{}
 		runner := htestutil.StartServiceTasks(t, pool, secrets, swarf, htestutil.BeforePolicyCommit(func() {
 			if bucketGone.Load() {

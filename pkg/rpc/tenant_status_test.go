@@ -207,7 +207,7 @@ func setupStatus(t *testing.T) *statusEnv {
 	require.NoError(t, err)
 
 	env.svc = tenantsvc.New(zap.NewNop(), tenants, secrets, wrapkeypostgres.New(pool), nil, nil, runner)
-	env.authorizer = auth.NewAuthorizer(zap.NewNop(), accessKeys, env.authTenants, providers, buckets, principals, policies, secrets,
+	env.authorizer = auth.NewAuthorizer(zap.NewNop(), accessKeys, env.authTenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets,
 		auth.WithTenantChanges(runner), auth.WithSnapshots(pglock.NewSnapshots(pool)))
 	return env
 }

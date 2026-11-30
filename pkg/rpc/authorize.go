@@ -9,7 +9,6 @@ import (
 	"github.com/fil-forge/hilt/pkg/rpc/service/auth"
 	"github.com/fil-forge/hilt/pkg/s3perm"
 	"github.com/fil-forge/hilt/pkg/sigv4"
-	"github.com/fil-forge/hilt/pkg/store/bucket"
 	delegationstore "github.com/fil-forge/hilt/pkg/store/delegation"
 	"github.com/fil-forge/libforge/commands/blob"
 	s3 "github.com/fil-forge/libforge/commands/s3"
@@ -60,8 +59,8 @@ func NewAuthorizeRequestHandler(
 // issued by the tenant, lasting CleanupLifetime past the request delegations'
 // day, with the bucket's root delegation
 // (see issueCleanupDelegations). The reply also carries the access key's
-// grants over each bucket the request acts on, with the buckets' roots, read
-// in the snapshot the decision is read in. It returns the result and the
+// grants over each bucket the request acts on, with the buckets' roots, which
+// Authorize reads in the snapshot the decision is read in. It returns the result and the
 // delegation blocks to attach to the response. It is factored out of the handler so it can
 // be unit tested without constructing a UCAN invocation.
 func AuthorizeRequest(
@@ -72,24 +71,7 @@ func AuthorizeRequest(
 	issuer did.DID,
 	args *s3req.AuthorizeArguments,
 ) (*s3req.AuthorizeOK, []ucan.Delegation, error) {
-	// The key's grants over every bucket the request acts on are read in the
-	// snapshot the decision is read in, so the reply carries the grants the
-	// decision rests on. A change that commits after the snapshot revokes
-	// them, which tells the gateway the reply is out of date.
-	var grants grantChains
-	authz, err := authorizer.Authorize(ctx, issuer, args.Request, auth.ReadAlso(func(ctx context.Context, authz *auth.AuthorizedRequest) error {
-		for _, b := range []*bucket.Record{authz.Bucket, authz.SourceBucket} {
-			if b == nil {
-				continue
-			}
-			chains, blocks, err := delegationstore.GrantChains(ctx, delegations, authz.AccessKey.ID, b.ID)
-			if err != nil {
-				return fmt.Errorf("reading the access key's grants over %s: %w", b.ID, err)
-			}
-			grants.add(chains, blocks)
-		}
-		return nil
-	}))
+	authz, err := authorizer.Authorize(ctx, issuer, args.Request)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -164,11 +146,12 @@ func AuthorizeRequest(
 	}
 	// The proof set keys each issued delegation to its own one-element chain,
 	// and each of the key's grants to its chain from the bucket's root.
-	proofSet := make(map[cid.Cid][]cid.Cid, len(issued)+len(grants.chains))
+	grants := authz.Grants
+	proofSet := make(map[cid.Cid][]cid.Cid, len(issued)+len(grants.Chains))
 	for _, d := range issued {
 		proofSet[d.Link()] = []cid.Cid{d.Link()}
 	}
-	for link, chain := range grants.chains {
+	for link, chain := range grants.Chains {
 		proofSet[link] = chain
 	}
 	if bucketID != nil {
@@ -185,7 +168,7 @@ func AuthorizeRequest(
 				proofSet[d.Link()] = []cid.Cid{root.Link(), d.Link()}
 			}
 			issued = append(issued, cleanup...)
-			if !grants.has(root) {
+			if !grants.Has(root) {
 				issued = append(issued, root)
 			}
 		case hasCleanupCommands(perm):
@@ -193,7 +176,7 @@ func AuthorizeRequest(
 		}
 	}
 
-	issued = append(issued, grants.blocks...)
+	issued = append(issued, grants.Delegations...)
 
 	logger.Debug("authorized request",
 		zap.Stringer("bucket", bucketID),
@@ -213,32 +196,6 @@ func AuthorizeRequest(
 		Delegations: s3.ProofSet{Entries: proofSet},
 	}, issued, nil
 }
-
-// grantChains collects the access key's grants over the buckets a request
-// acts on, with their chains, each delegation once.
-type grantChains struct {
-	chains map[cid.Cid][]cid.Cid
-	blocks []ucan.Delegation
-	seen   map[cid.Cid]bool
-}
-
-func (g *grantChains) add(chains map[cid.Cid][]cid.Cid, blocks []ucan.Delegation) {
-	if g.chains == nil {
-		g.chains, g.seen = map[cid.Cid][]cid.Cid{}, map[cid.Cid]bool{}
-	}
-	for link, chain := range chains {
-		g.chains[link] = chain
-	}
-	for _, b := range blocks {
-		if !g.seen[b.Link()] {
-			g.seen[b.Link()] = true
-			g.blocks = append(g.blocks, b)
-		}
-	}
-}
-
-// has reports whether d is among the collected delegations.
-func (g *grantChains) has(d ucan.Delegation) bool { return g.seen[d.Link()] }
 
 // cleanupCommands are the Forge commands a gateway runs long after the request
 // that caused them: releasing blobs a delete or overwrite left unreferenced,

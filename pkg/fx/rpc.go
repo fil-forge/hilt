@@ -15,6 +15,7 @@ import (
 	accesskeystore "github.com/fil-forge/hilt/pkg/store/accesskey"
 	bucketstore "github.com/fil-forge/hilt/pkg/store/bucket"
 	bucketpolicystore "github.com/fil-forge/hilt/pkg/store/bucketpolicy"
+	delegationstore "github.com/fil-forge/hilt/pkg/store/delegation"
 	"github.com/fil-forge/hilt/pkg/store/pglock"
 	principalstore "github.com/fil-forge/hilt/pkg/store/principal"
 	providerstore "github.com/fil-forge/hilt/pkg/store/provider"
@@ -75,11 +76,12 @@ func NewAuthorizer(
 	buckets bucketstore.Store,
 	principals principalstore.Store,
 	policies bucketpolicystore.Store,
+	delegations delegationstore.Store,
 	secrets vault.Vault,
 	runner *taskrunner.Runner,
 	pool *storepostgres.MigratedPool,
 ) *auth.Authorizer {
-	return auth.NewAuthorizer(logger, accessKeys, tenants, providers, buckets, principals, policies, secrets,
+	return auth.NewAuthorizer(logger, accessKeys, tenants, providers, buckets, principals, policies, delegations, secrets,
 		auth.WithTenantChanges(runner), auth.WithSnapshots(pglock.NewSnapshots(pool.Pool)))
 }
 

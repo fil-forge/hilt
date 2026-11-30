@@ -163,7 +163,7 @@ func TestAuthorizeRequest(t *testing.T) {
 			roots[id] = root
 		}
 
-		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, secrets,
+		az := auth.NewAuthorizer(zap.NewNop(), accessKeys, tenants, providers, buckets, principals, policies, delegationpostgres.New(pool), secrets,
 			auth.WithSnapshots(pglock.NewSnapshots(pool)))
 		storeFor[az] = dels
 		return az, pool
