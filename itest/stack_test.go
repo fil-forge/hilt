@@ -154,7 +154,7 @@ func startForge(t *testing.T, extra ...stack.Option) *forgeNet {
 		t.Logf("using ingot binary override: %s", bin)
 		opts = append(opts, stack.WithServiceBinary("ingot", bin))
 	}
-	s := stack.MustNewStack(t, opts...)
+	s := stack.NewTestStack(t, opts...)
 	waitHTTPOK(t, s.HiltEndpoint()+"/health", 2*time.Minute)
 	waitHTTPOK(t, s.IngotEndpoint()+"/health", 2*time.Minute)
 
