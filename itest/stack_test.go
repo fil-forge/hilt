@@ -34,9 +34,11 @@ import (
 	"github.com/fil-forge/hilt/pkg/api"
 	"github.com/fil-forge/hilt/pkg/client/management"
 	"github.com/fil-forge/smelt/pkg/stack"
+	swarfapi "github.com/fil-forge/swarf/pkg/api"
 	swarfclient "github.com/fil-forge/swarf/pkg/client"
 	swarfstore "github.com/fil-forge/swarf/pkg/store"
 	"github.com/fil-forge/ucantone/did"
+	"github.com/ipfs/go-cid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -219,17 +221,16 @@ func (n *forgeNet) s3Client(t *testing.T, accessKeyID, secret string) *s3.Client
 // stack-global — other subtests' revocations share it — so records are
 // filtered by the revoked delegation's audience, which is unique per access
 // key.
-func (n *forgeNet) awaitRevocations(t *testing.T, ctx context.Context, count int, audience string) []swarfstore.RevocationRecord {
+func (n *forgeNet) awaitRevocations(t *testing.T, ctx context.Context, count int, audience string) []swarfapi.Revocation {
 	t.Helper()
 	streamCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 
-	var records []swarfstore.RevocationRecord
+	var records []swarfapi.Revocation
 	firehoseStart := swarfclient.Cursor(swarfstore.Cursor{}.String())
 	for event, err := range n.swarf.StreamAfter(streamCtx, firehoseStart) {
 		require.NoError(t, err, "reading the revocation firehose")
-		record, err := n.swarf.Get(streamCtx, event.Revocation.Revoke)
-		require.NoError(t, err, "fetching revocation record")
+		record := n.revocation(t, streamCtx, event.Revocation.Revoke, event.Revocation.Cause)
 		if len(record.Path) == 0 || record.Path[len(record.Path)-1].Audience().String() != audience {
 			continue
 		}
@@ -240,6 +241,21 @@ func (n *forgeNet) awaitRevocations(t *testing.T, ctx context.Context, count int
 	}
 	require.Len(t, records, count, "expected %d revocations for %s on the firehose", count, audience)
 	return records
+}
+
+// revocation looks up the record of the revocation invocation cause among the
+// revocations of the delegation revoked. A delegation may be revoked more than
+// once, so the lookup lists them all.
+func (n *forgeNet) revocation(t *testing.T, ctx context.Context, revoked, cause cid.Cid) swarfapi.Revocation {
+	t.Helper()
+	for record, err := range n.swarf.Revocations(ctx, revoked) {
+		require.NoError(t, err, "listing the revocations of %s", revoked)
+		if record.Cause.Link().Equals(cause) {
+			return record
+		}
+	}
+	require.FailNow(t, "revocation record missing", "no revocation of %s by %s", revoked, cause)
+	return swarfapi.Revocation{}
 }
 
 // console drives hilt's partner-facing REST management API using the real

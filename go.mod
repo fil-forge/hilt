@@ -13,7 +13,7 @@ require (
 	github.com/exaring/otelpgx v0.12.0
 	github.com/fil-forge/libforge v0.0.0-20261127141527-27569dc193f6
 	github.com/fil-forge/smelt v0.0.0-20261202143709-25d554cba104
-	github.com/fil-forge/swarf v0.0.1-0.20261110122649-1097d7d2f5aa
+	github.com/fil-forge/swarf v0.0.1-0.20261201153232-4b46b3dc2949
 	github.com/fil-forge/ucantone v0.0.0-20261123131543-0ef2b25abb66
 	github.com/google/uuid v1.6.0
 	github.com/ipfs/go-cid v0.6.2
