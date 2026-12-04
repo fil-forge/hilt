@@ -75,6 +75,7 @@ func adminFailure(res failer, err error) error {
 	case errors.Is(err, ErrProviderExists),
 		errors.Is(err, ErrProviderNotFound),
 		errors.Is(err, ErrInvalidNodes),
+		errors.Is(err, ErrInvalidPath),
 		errors.As(err, &named):
 		return res.SetFailure(err)
 	default:

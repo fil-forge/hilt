@@ -9,10 +9,11 @@ import (
 )
 
 var setCmd = &cobra.Command{
-	Use:   "set <provider-did> <node-did>...",
+	Use:   "set <provider-did> <node-did>[=<path>]...",
 	Short: "Replace the storage nodes a registered provider operates",
 	Long: "Replace the storage nodes a registered provider operates. The nodes become " +
 		"the complete candidate set of the provider's routing policy on the upload service.\n\n" +
+		lib.NodesUsage + "\n\n" +
 		"This is an admin operation: it must be run with the Hilt service identity " +
 		"config (identity.key_file / HILT_IDENTITY_KEY_FILE) so the signed invocation " +
 		"is accepted by the server.",
@@ -22,23 +23,27 @@ var setCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("parsing provider DID: %w", err)
 		}
-		nodes := make([]did.DID, 0, len(args)-1)
-		for _, a := range args[1:] {
-			n, err := did.Parse(a)
-			if err != nil {
-				return fmt.Errorf("parsing node DID %q: %w", a, err)
-			}
-			nodes = append(nodes, n)
+		nodes, paths, err := lib.ParseNodes(args[1:])
+		if err != nil {
+			return err
+		}
+		level, err := lib.Level(cmd)
+		if err != nil {
+			return err
 		}
 
 		c, _, err := lib.InitAdminClient(cmd)
 		if err != nil {
 			return err
 		}
-		if err := c.SetProviderNodes(cmd.Context(), providerID, nodes); err != nil {
+		if err := c.SetProviderNodes(cmd.Context(), providerID, nodes, paths, level); err != nil {
 			return err
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Set %d node(s) for provider %s\n", len(nodes), providerID)
 		return nil
 	},
+}
+
+func init() {
+	lib.AddLevelFlag(setCmd)
 }

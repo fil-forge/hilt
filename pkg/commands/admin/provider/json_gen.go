@@ -12,6 +12,7 @@ import (
 	"sort"
 
 	jsg "github.com/alanshaw/dag-json-gen"
+	nodes "github.com/fil-forge/hilt/pkg/commands/admin/provider/nodes"
 	did "github.com/fil-forge/ucantone/did"
 	cid "github.com/ipfs/go-cid"
 )
@@ -31,6 +32,36 @@ func (t *AddArguments) MarshalDagJSON(w io.Writer) error {
 		return err
 	}
 	written := false
+
+	// t.Level (uint64) (uint64)
+	if t.Level != nil {
+		if len("level") > 8192 {
+			return fmt.Errorf("string in field \"level\" was too long")
+		}
+		if err := jw.WriteString(string("level")); err != nil {
+			return fmt.Errorf("writing string for field \"level\": %w", err)
+		}
+		if err := jw.WriteObjectColon(); err != nil {
+			return err
+		}
+
+		if t.Level == nil {
+			if err := jw.WriteNull(); err != nil {
+				return fmt.Errorf("writing null for field t.Level: %w", err)
+			}
+		} else {
+			if err := jw.WriteUint64(uint64(*t.Level)); err != nil {
+				return fmt.Errorf("writing uint64 for field t.Level: %w", err)
+			}
+		}
+
+		written = true
+	}
+	if written {
+		if err := jw.WriteComma(); err != nil {
+			return err
+		}
+	}
 
 	// t.Nodes ([]did.DID) (slice)
 	if len("nodes") > 8192 {
@@ -64,6 +95,48 @@ func (t *AddArguments) MarshalDagJSON(w io.Writer) error {
 	}
 
 	written = true
+	if t.Paths != nil {
+		if written {
+			if err := jw.WriteComma(); err != nil {
+				return err
+			}
+		}
+	}
+
+	// t.Paths ([]nodes.NodePath) (slice)
+	if t.Paths != nil {
+		if len("paths") > 8192 {
+			return fmt.Errorf("string in field \"paths\" was too long")
+		}
+		if err := jw.WriteString(string("paths")); err != nil {
+			return fmt.Errorf("writing string for field \"paths\": %w", err)
+		}
+		if err := jw.WriteObjectColon(); err != nil {
+			return err
+		}
+		if len(t.Paths) > 8192 {
+			return fmt.Errorf("slice value in field t.Paths was too long")
+		}
+
+		if err := jw.WriteArrayOpen(); err != nil {
+			return fmt.Errorf("writing array open for field t.Paths: %w", err)
+		}
+		for i, v := range t.Paths {
+			if i > 0 {
+				if err := jw.WriteComma(); err != nil {
+					return fmt.Errorf("writing comma for field t.Paths: %w", err)
+				}
+			}
+			if err := v.MarshalDagJSON(jw); err != nil {
+				return fmt.Errorf("marshaling field v: %w", err)
+			}
+		}
+		if err := jw.WriteArrayClose(); err != nil {
+			return fmt.Errorf("writing array close for field t.Paths: %w", err)
+		}
+
+		written = true
+	}
 	if written {
 		if err := jw.WriteComma(); err != nil {
 			return err
@@ -145,7 +218,22 @@ func (t *AddArguments) UnmarshalDagJSON(r io.Reader) (err error) {
 			}
 			switch name {
 
-			// t.Nodes ([]did.DID) (slice)
+			// t.Level (uint64) (uint64)
+			case "level":
+				{
+
+					nval, err := jr.ReadNumberAsUint64OrNull()
+					if err != nil {
+						return fmt.Errorf("reading uint64 or null for field t.Level: %w", err)
+					}
+					if nval != nil {
+						typed := uint64(*nval)
+						t.Level = &typed
+					}
+
+				}
+
+				// t.Nodes ([]did.DID) (slice)
 			case "nodes":
 				{
 
@@ -181,6 +269,48 @@ func (t *AddArguments) UnmarshalDagJSON(r io.Reader) (err error) {
 							}
 							if i == 8192-1 {
 								return fmt.Errorf("reading array for field t.Nodes: slice too large")
+							}
+						}
+					}
+
+				}
+
+				// t.Paths ([]nodes.NodePath) (slice)
+			case "paths":
+				{
+
+					if err := jr.ReadArrayOpen(); err != nil {
+						return fmt.Errorf("reading array open for field t.Paths: %w", err)
+					}
+
+					close, err := jr.PeekArrayClose()
+					if err != nil {
+						return fmt.Errorf("peeking array close for field t.Paths: %w", err)
+					}
+					if close {
+						if err := jr.ReadArrayClose(); err != nil {
+							return fmt.Errorf("reading array close for field t.Paths: %w", err)
+						}
+
+					} else {
+						for i := 0; i < 8192; i++ {
+							item := make([]nodes.NodePath, 1)
+
+							if err := item[0].UnmarshalDagJSON(jr); err != nil {
+								return fmt.Errorf("unmarshaling item[0]: %w", err)
+							}
+
+							t.Paths = append(t.Paths, item[0])
+
+							close, err := jr.ReadArrayCloseOrComma()
+							if err != nil {
+								return fmt.Errorf("reading array close or comma for field t.Paths: %w", err)
+							}
+							if close {
+								break
+							}
+							if i == 8192-1 {
+								return fmt.Errorf("reading array for field t.Paths: slice too large")
 							}
 						}
 					}
