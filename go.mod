@@ -11,7 +11,7 @@ require (
 	github.com/aws/smithy-go v1.27.2
 	github.com/docker/docker v28.5.2+incompatible
 	github.com/exaring/otelpgx v0.12.0
-	github.com/fil-forge/libforge v0.0.0-20261204161724-077581cd818d
+	github.com/fil-forge/libforge v0.0.0-20261205094333-308fc513522e
 	github.com/fil-forge/smelt v0.0.0-20261202143709-25d554cba104
 	github.com/fil-forge/swarf v0.0.1-0.20261201153232-4b46b3dc2949
 	github.com/fil-forge/ucantone v0.0.0-20261123131543-0ef2b25abb66
