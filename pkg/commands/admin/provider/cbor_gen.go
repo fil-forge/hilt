@@ -10,6 +10,7 @@ import (
 	"math"
 	"sort"
 
+	nodes "github.com/fil-forge/hilt/pkg/commands/admin/provider/nodes"
 	did "github.com/fil-forge/ucantone/did"
 	cid "github.com/ipfs/go-cid"
 	cbg "github.com/whyrusleeping/cbor-gen"
@@ -28,9 +29,44 @@ func (t *AddArguments) MarshalCBOR(w io.Writer) error {
 	}
 
 	cw := cbg.NewCborWriter(w)
+	fieldCount := 5
 
-	if _, err := cw.Write([]byte{163}); err != nil {
+	if t.Paths == nil {
+		fieldCount--
+	}
+
+	if t.Level == nil {
+		fieldCount--
+	}
+
+	if _, err := cw.Write(cbg.CborEncodeMajorType(cbg.MajMap, uint64(fieldCount))); err != nil {
 		return err
+	}
+
+	// t.Level (uint64) (uint64)
+	if t.Level != nil {
+
+		if len("level") > 8192 {
+			return xerrors.Errorf("Value in field \"level\" was too long")
+		}
+
+		if err := cw.WriteMajorTypeHeader(cbg.MajTextString, uint64(len("level"))); err != nil {
+			return err
+		}
+		if _, err := cw.WriteString(string("level")); err != nil {
+			return err
+		}
+
+		if t.Level == nil {
+			if _, err := cw.Write(cbg.CborNull); err != nil {
+				return err
+			}
+		} else {
+			if err := cw.WriteMajorTypeHeader(cbg.MajUnsignedInt, uint64(*t.Level)); err != nil {
+				return err
+			}
+		}
+
 	}
 
 	// t.Nodes ([]did.DID) (slice)
@@ -57,6 +93,35 @@ func (t *AddArguments) MarshalCBOR(w io.Writer) error {
 			return err
 		}
 
+	}
+
+	// t.Paths ([]nodes.NodePath) (slice)
+	if t.Paths != nil {
+
+		if len("paths") > 8192 {
+			return xerrors.Errorf("Value in field \"paths\" was too long")
+		}
+
+		if err := cw.WriteMajorTypeHeader(cbg.MajTextString, uint64(len("paths"))); err != nil {
+			return err
+		}
+		if _, err := cw.WriteString(string("paths")); err != nil {
+			return err
+		}
+
+		if len(t.Paths) > 8192 {
+			return xerrors.Errorf("Slice value in field t.Paths was too long")
+		}
+
+		if err := cw.WriteMajorTypeHeader(cbg.MajArray, uint64(len(t.Paths))); err != nil {
+			return err
+		}
+		for _, v := range t.Paths {
+			if err := v.MarshalCBOR(cw); err != nil {
+				return err
+			}
+
+		}
 	}
 
 	// t.Region (string) (string)
@@ -141,7 +206,32 @@ func (t *AddArguments) UnmarshalCBOR(r io.Reader) (err error) {
 		}
 
 		switch string(nameBuf[:nameLen]) {
-		// t.Nodes ([]did.DID) (slice)
+		// t.Level (uint64) (uint64)
+		case "level":
+
+			{
+
+				b, err := cr.ReadByte()
+				if err != nil {
+					return err
+				}
+				if b != cbg.CborNull[0] {
+					if err := cr.UnreadByte(); err != nil {
+						return err
+					}
+					maj, extra, err = cr.ReadHeader()
+					if err != nil {
+						return err
+					}
+					if maj != cbg.MajUnsignedInt {
+						return fmt.Errorf("wrong type for uint64 field")
+					}
+					typed := uint64(extra)
+					t.Level = &typed
+				}
+
+			}
+			// t.Nodes ([]did.DID) (slice)
 		case "nodes":
 
 			maj, extra, err = cr.ReadHeader()
@@ -174,6 +264,45 @@ func (t *AddArguments) UnmarshalCBOR(r io.Reader) (err error) {
 
 						if err := t.Nodes[i].UnmarshalCBOR(cr); err != nil {
 							return xerrors.Errorf("unmarshaling t.Nodes[i]: %w", err)
+						}
+
+					}
+
+				}
+			}
+			// t.Paths ([]nodes.NodePath) (slice)
+		case "paths":
+
+			maj, extra, err = cr.ReadHeader()
+			if err != nil {
+				return err
+			}
+
+			if extra > 8192 {
+				return fmt.Errorf("t.Paths: array too large (%d)", extra)
+			}
+
+			if maj != cbg.MajArray {
+				return fmt.Errorf("expected cbor array")
+			}
+
+			if extra > 0 {
+				t.Paths = make([]nodes.NodePath, extra)
+			}
+
+			for i := 0; i < int(extra); i++ {
+				{
+					var maj byte
+					var extra uint64
+					var err error
+					_ = maj
+					_ = extra
+					_ = err
+
+					{
+
+						if err := t.Paths[i].UnmarshalCBOR(cr); err != nil {
+							return xerrors.Errorf("unmarshaling t.Paths[i]: %w", err)
 						}
 
 					}

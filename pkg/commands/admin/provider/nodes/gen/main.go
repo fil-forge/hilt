@@ -25,6 +25,7 @@ func tag(path string) {
 func main() {
 	models := []any{
 		nodes.SetArguments{},
+		nodes.NodePath{},
 	}
 	const (
 		cborFile = "../cbor_gen.go"

@@ -45,10 +45,12 @@ func NewAdminClient(issuer ucan.Issuer, serviceURL url.URL, logger *zap.Logger) 
 }
 
 // AddProvider invokes /admin/provider/add to register a regional provider and the
-// storage nodes it operates. No proofs are attached: the subject is the service
+// storage nodes it operates. paths gives the failure domain path of the nodes
+// that have one, and level, when not nil, is the index into the paths that
+// stripes are spread across. No proofs are attached: the subject is the service
 // itself, so authority is implicit in the issuer being the service identity.
-func (c *AdminClient) AddProvider(ctx context.Context, providerID did.DID, region string, nodes []did.DID) error {
-	_, err := invokeAdmin(ctx, c, adminprovider.Add, &adminprovider.AddArguments{Provider: providerID, Region: region, Nodes: nodes})
+func (c *AdminClient) AddProvider(ctx context.Context, providerID did.DID, region string, nodes []did.DID, paths []adminnodes.NodePath, level *uint64) error {
+	_, err := invokeAdmin(ctx, c, adminprovider.Add, &adminprovider.AddArguments{Provider: providerID, Region: region, Nodes: nodes, Paths: paths, Level: level})
 	if err != nil {
 		return fmt.Errorf("adding provider: %w", err)
 	}
@@ -56,9 +58,10 @@ func (c *AdminClient) AddProvider(ctx context.Context, providerID did.DID, regio
 }
 
 // SetProviderNodes invokes /admin/provider/nodes/set to replace the storage nodes
-// a registered provider operates.
-func (c *AdminClient) SetProviderNodes(ctx context.Context, providerID did.DID, nodes []did.DID) error {
-	_, err := invokeAdmin(ctx, c, adminnodes.Set, &adminnodes.SetArguments{Provider: providerID, Nodes: nodes})
+// a registered provider operates, with their failure domain paths and level as
+// for [AdminClient.AddProvider].
+func (c *AdminClient) SetProviderNodes(ctx context.Context, providerID did.DID, nodes []did.DID, paths []adminnodes.NodePath, level *uint64) error {
+	_, err := invokeAdmin(ctx, c, adminnodes.Set, &adminnodes.SetArguments{Provider: providerID, Nodes: nodes, Paths: paths, Level: level})
 	if err != nil {
 		return fmt.Errorf("setting provider nodes: %w", err)
 	}

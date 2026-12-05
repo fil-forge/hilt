@@ -32,6 +32,36 @@ func (t *SetArguments) MarshalDagJSON(w io.Writer) error {
 	}
 	written := false
 
+	// t.Level (uint64) (uint64)
+	if t.Level != nil {
+		if len("level") > 8192 {
+			return fmt.Errorf("string in field \"level\" was too long")
+		}
+		if err := jw.WriteString(string("level")); err != nil {
+			return fmt.Errorf("writing string for field \"level\": %w", err)
+		}
+		if err := jw.WriteObjectColon(); err != nil {
+			return err
+		}
+
+		if t.Level == nil {
+			if err := jw.WriteNull(); err != nil {
+				return fmt.Errorf("writing null for field t.Level: %w", err)
+			}
+		} else {
+			if err := jw.WriteUint64(uint64(*t.Level)); err != nil {
+				return fmt.Errorf("writing uint64 for field t.Level: %w", err)
+			}
+		}
+
+		written = true
+	}
+	if written {
+		if err := jw.WriteComma(); err != nil {
+			return err
+		}
+	}
+
 	// t.Nodes ([]did.DID) (slice)
 	if len("nodes") > 8192 {
 		return fmt.Errorf("string in field \"nodes\" was too long")
@@ -64,6 +94,48 @@ func (t *SetArguments) MarshalDagJSON(w io.Writer) error {
 	}
 
 	written = true
+	if t.Paths != nil {
+		if written {
+			if err := jw.WriteComma(); err != nil {
+				return err
+			}
+		}
+	}
+
+	// t.Paths ([]nodes.NodePath) (slice)
+	if t.Paths != nil {
+		if len("paths") > 8192 {
+			return fmt.Errorf("string in field \"paths\" was too long")
+		}
+		if err := jw.WriteString(string("paths")); err != nil {
+			return fmt.Errorf("writing string for field \"paths\": %w", err)
+		}
+		if err := jw.WriteObjectColon(); err != nil {
+			return err
+		}
+		if len(t.Paths) > 8192 {
+			return fmt.Errorf("slice value in field t.Paths was too long")
+		}
+
+		if err := jw.WriteArrayOpen(); err != nil {
+			return fmt.Errorf("writing array open for field t.Paths: %w", err)
+		}
+		for i, v := range t.Paths {
+			if i > 0 {
+				if err := jw.WriteComma(); err != nil {
+					return fmt.Errorf("writing comma for field t.Paths: %w", err)
+				}
+			}
+			if err := v.MarshalDagJSON(jw); err != nil {
+				return fmt.Errorf("marshaling field v: %w", err)
+			}
+		}
+		if err := jw.WriteArrayClose(); err != nil {
+			return fmt.Errorf("writing array close for field t.Paths: %w", err)
+		}
+
+		written = true
+	}
 	if written {
 		if err := jw.WriteComma(); err != nil {
 			return err
@@ -122,7 +194,22 @@ func (t *SetArguments) UnmarshalDagJSON(r io.Reader) (err error) {
 			}
 			switch name {
 
-			// t.Nodes ([]did.DID) (slice)
+			// t.Level (uint64) (uint64)
+			case "level":
+				{
+
+					nval, err := jr.ReadNumberAsUint64OrNull()
+					if err != nil {
+						return fmt.Errorf("reading uint64 or null for field t.Level: %w", err)
+					}
+					if nval != nil {
+						typed := uint64(*nval)
+						t.Level = &typed
+					}
+
+				}
+
+				// t.Nodes ([]did.DID) (slice)
 			case "nodes":
 				{
 
@@ -164,6 +251,48 @@ func (t *SetArguments) UnmarshalDagJSON(r io.Reader) (err error) {
 
 				}
 
+				// t.Paths ([]nodes.NodePath) (slice)
+			case "paths":
+				{
+
+					if err := jr.ReadArrayOpen(); err != nil {
+						return fmt.Errorf("reading array open for field t.Paths: %w", err)
+					}
+
+					close, err := jr.PeekArrayClose()
+					if err != nil {
+						return fmt.Errorf("peeking array close for field t.Paths: %w", err)
+					}
+					if close {
+						if err := jr.ReadArrayClose(); err != nil {
+							return fmt.Errorf("reading array close for field t.Paths: %w", err)
+						}
+
+					} else {
+						for i := 0; i < 8192; i++ {
+							item := make([]NodePath, 1)
+
+							if err := item[0].UnmarshalDagJSON(jr); err != nil {
+								return fmt.Errorf("unmarshaling item[0]: %w", err)
+							}
+
+							t.Paths = append(t.Paths, item[0])
+
+							close, err := jr.ReadArrayCloseOrComma()
+							if err != nil {
+								return fmt.Errorf("reading array close or comma for field t.Paths: %w", err)
+							}
+							if close {
+								break
+							}
+							if i == 8192-1 {
+								return fmt.Errorf("reading array for field t.Paths: slice too large")
+							}
+						}
+					}
+
+				}
+
 				// t.Provider (did.DID) (struct)
 			case "provider":
 
@@ -187,6 +316,185 @@ func (t *SetArguments) UnmarshalDagJSON(r io.Reader) (err error) {
 			}
 			if i == 8192-1 {
 				return fmt.Errorf("map too large for SetArguments")
+			}
+		}
+	}
+
+	return nil
+}
+func (t *NodePath) MarshalDagJSON(w io.Writer) error {
+	jw := jsg.NewDagJsonWriter(w)
+	if t == nil {
+		err := jw.WriteNull()
+		return err
+	}
+	if err := jw.WriteObjectOpen(); err != nil {
+		return err
+	}
+	written := false
+
+	// t.Node (did.DID) (struct)
+	if len("node") > 8192 {
+		return fmt.Errorf("string in field \"node\" was too long")
+	}
+	if err := jw.WriteString(string("node")); err != nil {
+		return fmt.Errorf("writing string for field \"node\": %w", err)
+	}
+	if err := jw.WriteObjectColon(); err != nil {
+		return err
+	}
+	if err := t.Node.MarshalDagJSON(jw); err != nil {
+		return fmt.Errorf("marshaling field t.Node: %w", err)
+	}
+	written = true
+	if written {
+		if err := jw.WriteComma(); err != nil {
+			return err
+		}
+	}
+
+	// t.Path ([]string) (slice)
+	if len("path") > 8192 {
+		return fmt.Errorf("string in field \"path\" was too long")
+	}
+	if err := jw.WriteString(string("path")); err != nil {
+		return fmt.Errorf("writing string for field \"path\": %w", err)
+	}
+	if err := jw.WriteObjectColon(); err != nil {
+		return err
+	}
+	if len(t.Path) > 8192 {
+		return fmt.Errorf("slice value in field t.Path was too long")
+	}
+
+	if err := jw.WriteArrayOpen(); err != nil {
+		return fmt.Errorf("writing array open for field t.Path: %w", err)
+	}
+	for i, v := range t.Path {
+		if i > 0 {
+			if err := jw.WriteComma(); err != nil {
+				return fmt.Errorf("writing comma for field t.Path: %w", err)
+			}
+		}
+		if len(v) > 8192 {
+			return fmt.Errorf("string in field v was too long")
+		}
+		if err := jw.WriteString(string(v)); err != nil {
+			return fmt.Errorf("writing string for field v: %w", err)
+		}
+	}
+	if err := jw.WriteArrayClose(); err != nil {
+		return fmt.Errorf("writing array close for field t.Path: %w", err)
+	}
+
+	if err := jw.WriteObjectClose(); err != nil {
+		return err
+	}
+	return nil
+}
+func (t *NodePath) UnmarshalDagJSON(r io.Reader) (err error) {
+	*t = NodePath{}
+
+	jr := jsg.NewDagJsonReader(r)
+	defer func() {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+	}()
+	if err := jr.ReadObjectOpen(); err != nil {
+		return fmt.Errorf("reading object open for NodePath: %w", err)
+	}
+	close, err := jr.PeekObjectClose()
+	if err != nil {
+		return fmt.Errorf("peeking object close for NodePath: %w", err)
+	}
+	if close {
+		if err := jr.ReadObjectClose(); err != nil {
+			return fmt.Errorf("reading object close for NodePath: %w", err)
+		}
+	} else {
+		for i := uint64(0); i < 8192; i++ {
+			name, err := jr.ReadString(8192)
+			if err != nil {
+				if errors.Is(err, jsg.ErrLimitExceeded) {
+					return fmt.Errorf("reading string for field NodePath: string too large")
+				}
+				return fmt.Errorf("reading string for field NodePath: %w", err)
+			}
+			if err := jr.ReadObjectColon(); err != nil {
+				return fmt.Errorf("reading object colon for field NodePath: %w", err)
+			}
+			switch name {
+
+			// t.Node (did.DID) (struct)
+			case "node":
+
+				if err := t.Node.UnmarshalDagJSON(jr); err != nil {
+					return fmt.Errorf("unmarshaling t.Node: %w", err)
+				}
+
+				// t.Path ([]string) (slice)
+			case "path":
+				{
+
+					if err := jr.ReadArrayOpen(); err != nil {
+						return fmt.Errorf("reading array open for field t.Path: %w", err)
+					}
+
+					close, err := jr.PeekArrayClose()
+					if err != nil {
+						return fmt.Errorf("peeking array close for field t.Path: %w", err)
+					}
+					if close {
+						if err := jr.ReadArrayClose(); err != nil {
+							return fmt.Errorf("reading array close for field t.Path: %w", err)
+						}
+
+					} else {
+						for i := 0; i < 8192; i++ {
+							item := make([]string, 1)
+							{
+								sval, err := jr.ReadString(8192)
+								if err != nil {
+									if errors.Is(err, jsg.ErrLimitExceeded) {
+										return fmt.Errorf("reading string for field item[0]: string too long")
+									}
+									return fmt.Errorf("reading string for field item[0]: %w", err)
+								}
+								item[0] = string(sval)
+							}
+							t.Path = append(t.Path, item[0])
+
+							close, err := jr.ReadArrayCloseOrComma()
+							if err != nil {
+								return fmt.Errorf("reading array close or comma for field t.Path: %w", err)
+							}
+							if close {
+								break
+							}
+							if i == 8192-1 {
+								return fmt.Errorf("reading array for field t.Path: slice too large")
+							}
+						}
+					}
+
+				}
+			default:
+				// Field doesn't exist on this type, so ignore it
+				if err := jr.DiscardType(); err != nil {
+					return fmt.Errorf("ignoring field %s for NodePath: %w", name, err)
+				}
+			}
+
+			close, err := jr.ReadObjectCloseOrComma()
+			if err != nil {
+				return fmt.Errorf("reading object close or comma for field NodePath: %w", err)
+			}
+			if close {
+				break
+			}
+			if i == 8192-1 {
+				return fmt.Errorf("map too large for NodePath")
 			}
 		}
 	}

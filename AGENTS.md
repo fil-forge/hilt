@@ -51,7 +51,11 @@ them. It exposes two APIs and talks to three external services:
 - **Sprue** (the Forge upload service) — Hilt calls it to provision/inspect a
   bucket's storage space and to manage routing policies (`pkg/client`): each
   provider owns a policy whose candidates are its storage nodes, and every
-  bucket's space is pointed at its provider's policy on creation.
+  bucket's space is pointed at its provider's policy on creation. The admin
+  commands that set a provider's nodes also take each node's failure domain
+  path (region, site, enclosure, disk) and the level stripes are spread
+  across, and pass them to the policy. Hilt stores neither: the upload service
+  holds them, and refuses a level some node's path does not reach.
 - **Swarf** (the revocation service) — Hilt calls its `/ucan/revoke` to
   revoke delegations, a batch of revocations in a single request
   (`PublishBatch`, `pkg/grant`). No revocation carries a nonce, so a retry is
