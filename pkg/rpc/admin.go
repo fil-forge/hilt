@@ -11,6 +11,7 @@ import (
 	"github.com/fil-forge/hilt/pkg/store"
 	delegationstore "github.com/fil-forge/hilt/pkg/store/delegation"
 	providerstore "github.com/fil-forge/hilt/pkg/store/provider"
+	routingcmds "github.com/fil-forge/libforge/commands/routing"
 	"github.com/fil-forge/libforge/identity"
 	"github.com/fil-forge/ucantone/binding"
 	"github.com/fil-forge/ucantone/did"
@@ -30,6 +31,7 @@ const (
 	ProviderExistsErrorName   = "ProviderExists"
 	ProviderNotFoundErrorName = "ProviderNotFound"
 	InvalidNodesErrorName     = "InvalidNodes"
+	InvalidPathErrorName      = routingcmds.InvalidPathErrorName
 )
 
 // Known rejections returned by the admin handlers.
@@ -42,13 +44,18 @@ var (
 	ErrProviderNotFound = ucanerrors.New(ProviderNotFoundErrorName, "no provider is registered for this DID")
 	// ErrInvalidNodes is returned when a provider's node set is empty.
 	ErrInvalidNodes = ucanerrors.New(InvalidNodesErrorName, "at least one storage node is required")
+	// ErrInvalidPath is returned when a failure domain path names a node the
+	// provider does not list, or a node is given two paths. The upload service
+	// answers with the same name when a path does not reach the level.
+	ErrInvalidPath = ucanerrors.New(InvalidPathErrorName, "a failure domain path must name one listed storage node, once")
 )
 
 // RoutingClient is the subset of the upload service (Sprue) the admin commands
-// need: putting a routing policy's candidate set. It is satisfied by
-// [*upload.Client].
+// need: putting a routing policy's candidate set, each candidate with its
+// failure domain path if it has one, and the level stripes are spread across,
+// nil for none. It is satisfied by [*upload.Client].
 type RoutingClient interface {
-	PutRoutingPolicy(ctx context.Context, policy did.DID, candidates []did.DID, opts ...upload.MethodOption) error
+	PutRoutingPolicy(ctx context.Context, policy did.DID, candidates map[did.DID]routingcmds.Candidate, level *uint64, opts ...upload.MethodOption) error
 }
 
 // NewAddProviderHandler handles /admin/provider/add — register a regional provider
@@ -102,13 +109,18 @@ func AddProvider(ctx context.Context, logger *zap.Logger, serviceID did.DID, pro
 		return nil, fmt.Errorf("checking provider region: %w", err)
 	}
 
+	candidates, err := policyCandidates(args.Nodes, args.Paths)
+	if err != nil {
+		return nil, err
+	}
+
 	var policy *did.DID
 	if len(args.Nodes) > 0 {
 		policyID, err := issuePolicy(ctx, serviceID, delegations)
 		if err != nil {
 			return nil, err
 		}
-		if err := setPolicyNodes(ctx, uploads, delegations, policyID, args.Nodes); err != nil {
+		if err := setPolicyNodes(ctx, uploads, delegations, policyID, candidates, args.Level); err != nil {
 			return nil, err
 		}
 		policy = &policyID
@@ -158,6 +170,10 @@ func SetProviderNodes(ctx context.Context, logger *zap.Logger, serviceID did.DID
 	if len(args.Nodes) == 0 {
 		return nil, ErrInvalidNodes
 	}
+	candidates, err := policyCandidates(args.Nodes, args.Paths)
+	if err != nil {
+		return nil, err
+	}
 	rec, err := providers.Get(ctx, args.Provider)
 	if errors.Is(err, store.ErrRecordNotFound) {
 		return nil, fmt.Errorf("%w: %s", ErrProviderNotFound, args.Provider)
@@ -171,14 +187,14 @@ func SetProviderNodes(ctx context.Context, logger *zap.Logger, serviceID did.DID
 		if err != nil {
 			return nil, err
 		}
-		if err := setPolicyNodes(ctx, uploads, delegations, policyID, args.Nodes); err != nil {
+		if err := setPolicyNodes(ctx, uploads, delegations, policyID, candidates, args.Level); err != nil {
 			return nil, err
 		}
 		if err := providers.SetPolicy(ctx, args.Provider, policyID); err != nil {
 			return nil, fmt.Errorf("recording provider policy: %w", err)
 		}
 		rec.Policy = &policyID
-	} else if err := setPolicyNodes(ctx, uploads, delegations, *rec.Policy, args.Nodes); err != nil {
+	} else if err := setPolicyNodes(ctx, uploads, delegations, *rec.Policy, candidates, args.Level); err != nil {
 		return nil, err
 	}
 	logger.Info("set provider nodes",
@@ -244,9 +260,32 @@ func issuePolicy(ctx context.Context, serviceID did.DID, delegations delegations
 // upload service. The invocation is issued by the service identity (the upload
 // client's default issuer) and proven by the policy root delegation held in the
 // delegation store.
-func setPolicyNodes(ctx context.Context, uploads RoutingClient, delegations delegationstore.Store, policy did.DID, nodes []did.DID) error {
-	if err := uploads.PutRoutingPolicy(ctx, policy, nodes, upload.WithProofs(delegations)); err != nil {
+func setPolicyNodes(ctx context.Context, uploads RoutingClient, delegations delegationstore.Store, policy did.DID, candidates map[did.DID]routingcmds.Candidate, level *uint64) error {
+	if err := uploads.PutRoutingPolicy(ctx, policy, candidates, level, upload.WithProofs(delegations)); err != nil {
 		return fmt.Errorf("putting routing policy %s: %w", policy, err)
 	}
 	return nil
+}
+
+// policyCandidates returns the candidate set for nodes, each with its path
+// from paths if it has one. It fails with [ErrInvalidPath] when a path names
+// a node that is not listed, or a node has two paths. Whether the paths reach
+// the policy's level is the upload service's check.
+func policyCandidates(nodes []did.DID, paths []adminnodes.NodePath) (map[did.DID]routingcmds.Candidate, error) {
+	candidates := make(map[did.DID]routingcmds.Candidate, len(nodes))
+	for _, n := range nodes {
+		candidates[n] = routingcmds.Candidate{}
+	}
+	seen := make(map[did.DID]struct{}, len(paths))
+	for _, p := range paths {
+		if _, listed := candidates[p.Node]; !listed {
+			return nil, fmt.Errorf("%w: %s is not a listed node", ErrInvalidPath, p.Node)
+		}
+		if _, dup := seen[p.Node]; dup {
+			return nil, fmt.Errorf("%w: %s has two paths", ErrInvalidPath, p.Node)
+		}
+		seen[p.Node] = struct{}{}
+		candidates[p.Node] = routingcmds.Candidate{Path: p.Path}
+	}
+	return candidates, nil
 }

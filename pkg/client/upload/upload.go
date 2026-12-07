@@ -306,9 +306,11 @@ func (c *Client) SpaceEmpty(ctx context.Context, space did.DID, opts ...MethodOp
 }
 
 // PutRoutingPolicy replaces the candidate set of the routing policy with the
-// given storage nodes. The subject is the policy DID; the proof chain from the
-// issuer to the policy comes from the method's proof store.
-func (c *Client) PutRoutingPolicy(ctx context.Context, policy did.DID, candidates []did.DID, opts ...MethodOption) error {
+// given storage nodes, each with its failure domain path if it has one. level,
+// when not nil, is the index into the paths that stripes are spread across.
+// The subject is the policy DID; the proof chain from the issuer to the policy
+// comes from the method's proof store.
+func (c *Client) PutRoutingPolicy(ctx context.Context, policy did.DID, candidates map[did.DID]routingcmds.Candidate, level *uint64, opts ...MethodOption) error {
 	cfg := &methodConfig{issuer: c.Issuer, proofs: c.Proofs}
 	for _, opt := range opts {
 		opt(cfg)
@@ -317,14 +319,10 @@ func (c *Client) PutRoutingPolicy(ctx context.Context, policy did.DID, candidate
 	if err != nil {
 		return fmt.Errorf("getting proof chain: %w", err)
 	}
-	entries := make(map[did.DID]routingcmds.Candidate, len(candidates))
-	for _, c := range candidates {
-		entries[c] = routingcmds.Candidate{}
-	}
 	inv, err := routingcmds.Put.Invoke(
 		cfg.issuer,
 		policy,
-		&routingcmds.PutArguments{Candidates: routingcmds.CandidateSet{Entries: entries}},
+		&routingcmds.PutArguments{Candidates: routingcmds.CandidateSet{Entries: candidates}, Level: level},
 		invocation.WithAudience(c.ServiceID),
 		invocation.WithProofs(proofLinks...),
 	)

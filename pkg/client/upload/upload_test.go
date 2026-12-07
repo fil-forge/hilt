@@ -301,15 +301,25 @@ func TestPutRoutingPolicy(t *testing.T) {
 			}))
 
 		c := newClient(t, service, srv, hilt, nil)
-		require.NoError(t, c.PutRoutingPolicy(t.Context(), policy.DID(), nodes, upload.WithProofs(proofs)))
+		candidates := map[did.DID]routingcmds.Candidate{
+			nodes[0]: {Path: []string{"us-east", "site-1", "enc-1", "disk-1"}},
+			nodes[1]: {Path: []string{"us-east", "site-1", "enc-2", "disk-1"}},
+		}
+		level := uint64(2)
+		require.NoError(t, c.PutRoutingPolicy(t.Context(), policy.DID(), candidates, &level, upload.WithProofs(proofs)))
 
 		require.Equal(t, policy.DID(), gotSub)
 		require.Equal(t, service.DID(), gotAud)
 		require.Equal(t, hilt.DID(), gotIss)
-		require.Len(t, gotArgs.Candidates.Entries, len(nodes))
-		for _, n := range nodes {
-			require.Contains(t, gotArgs.Candidates.Entries, n)
-		}
+		require.Equal(t, candidates, gotArgs.Candidates.Entries)
+		require.Equal(t, &level, gotArgs.Level)
+
+		// Without paths or a level the arguments carry neither.
+		bare := map[did.DID]routingcmds.Candidate{nodes[0]: {}}
+		require.NoError(t, c.PutRoutingPolicy(t.Context(), policy.DID(), bare, nil, upload.WithProofs(proofs)))
+		require.Len(t, gotArgs.Candidates.Entries, 1)
+		require.Empty(t, gotArgs.Candidates.Entries[nodes[0]].Path)
+		require.Nil(t, gotArgs.Level)
 	})
 
 	t.Run("proof chain error", func(t *testing.T) {
@@ -318,7 +328,7 @@ func TestPutRoutingPolicy(t *testing.T) {
 		srv := server.NewHTTP(service)
 
 		c := newClient(t, service, srv, hilt, nil)
-		err := c.PutRoutingPolicy(t.Context(), testutil.RandomDID(t), []did.DID{testutil.RandomDID(t)}, upload.WithProofs(errProofStore{err: errors.New("boom")}))
+		err := c.PutRoutingPolicy(t.Context(), testutil.RandomDID(t), map[did.DID]routingcmds.Candidate{testutil.RandomDID(t): {}}, nil, upload.WithProofs(errProofStore{err: errors.New("boom")}))
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "getting proof chain")
 	})
@@ -339,7 +349,7 @@ func TestPutRoutingPolicy(t *testing.T) {
 			}))
 
 		c := newClient(t, service, srv, hilt, nil)
-		err = c.PutRoutingPolicy(t.Context(), policy.DID(), []did.DID{testutil.RandomDID(t)}, upload.WithProofs(proofs))
+		err = c.PutRoutingPolicy(t.Context(), policy.DID(), map[did.DID]routingcmds.Candidate{testutil.RandomDID(t): {}}, nil, upload.WithProofs(proofs))
 		require.Error(t, err)
 		var named ucanerrors.Named
 		require.ErrorAs(t, err, &named)

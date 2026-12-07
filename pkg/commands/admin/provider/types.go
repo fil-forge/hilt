@@ -1,6 +1,9 @@
 package provider
 
-import "github.com/fil-forge/ucantone/did"
+import (
+	"github.com/fil-forge/hilt/pkg/commands/admin/provider/nodes"
+	"github.com/fil-forge/ucantone/did"
+)
 
 // AddArguments are the arguments to the /admin/provider/add command: the regional
 // provider's DID, the region it serves, and the storage nodes it operates.
@@ -10,6 +13,13 @@ type AddArguments struct {
 	// Nodes are the DIDs of the storage nodes the provider operates. They become
 	// the candidates of the provider's routing policy if they are non-empty.
 	Nodes []did.DID `cborgen:"nodes" dagjsongen:"nodes"`
+	// Paths gives the failure domain path of the nodes that have one. Every
+	// path names a node in Nodes, and no node has two.
+	Paths []nodes.NodePath `cborgen:"paths,omitempty" dagjsongen:"paths,omitempty"`
+	// Level is the index into each path of the failure domain that stripes are
+	// spread across: 2 for the enclosure. With a level, every node needs a path
+	// that reaches it. Absent for a provider that stores no stripes.
+	Level *uint64 `cborgen:"level,omitempty" dagjsongen:"level,omitempty"`
 }
 
 // Provider is one registered regional provider, as the /admin/provider/list
