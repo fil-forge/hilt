@@ -41,7 +41,7 @@ func TestCommandsFor(t *testing.T) {
 	t.Run("maps multipart permissions", func(t *testing.T) {
 		// Stopping an upload abandons parts still parked and releases those already
 		// accepted.
-		require.ElementsMatch(t, []string{"/blob/abort", "/blob/remove"}, strs("s3:AbortMultipartUpload"))
+		require.ElementsMatch(t, []string{"/blob/abort", "/blob/remove", "/stripe/remove"}, strs("s3:AbortMultipartUpload"))
 		require.Equal(t, []string{"/content/retrieve"}, strs("s3:ListMultipartUploadParts"))
 		require.Equal(t, []string{"/content/retrieve"}, strs("s3:ListBucketMultipartUploads"))
 	})
@@ -52,8 +52,10 @@ func TestCommandsFor(t *testing.T) {
 
 	t.Run("the write path can release a superseded body", func(t *testing.T) {
 		// Overwriting an existing key (put or multipart complete) releases the
-		// replaced body's blobs with /blob/remove.
+		// replaced body's blobs with /blob/remove, or its stripes with
+		// /stripe/remove.
 		require.Contains(t, strs("s3:PutObject"), "/blob/remove")
+		require.Contains(t, strs("s3:PutObject"), "/stripe/remove")
 	})
 
 	t.Run("no write registers a version with the upload service", func(t *testing.T) {
@@ -70,7 +72,7 @@ func TestCommandsFor(t *testing.T) {
 		// A delete, of the current version or of one named, releases the
 		// removed version's blobs and changes the catalog, so it owes the
 		// ship that change costs.
-		want := []string{"/blob/remove", "/blob/add", "/index/add", "/content/retrieve"}
+		want := []string{"/blob/remove", "/stripe/remove", "/blob/add", "/stripe/add", "/index/add", "/content/retrieve"}
 		require.ElementsMatch(t, want, strs("s3:DeleteObject"))
 		require.ElementsMatch(t, want, strs("s3:DeleteObjectVersion"))
 	})
@@ -79,11 +81,12 @@ func TestCommandsFor(t *testing.T) {
 		// Retention and legal hold rewrite one version's lock state: no bytes
 		// stored, no version minted or retired, no blob released. What is left
 		// is the catalog write itself, and the ship it owes.
-		want := []string{"/blob/add", "/index/add", "/content/retrieve"}
+		want := []string{"/blob/add", "/stripe/add", "/index/add", "/content/retrieve"}
 		require.ElementsMatch(t, want, strs("s3:PutObjectRetention"))
 		require.ElementsMatch(t, want, strs("s3:PutObjectLegalHold"))
 		for _, p := range []string{"s3:PutObjectRetention", "s3:PutObjectLegalHold"} {
 			require.NotContains(t, strs(p), "/blob/remove", p)
+			require.NotContains(t, strs(p), "/stripe/remove", p)
 		}
 	})
 
@@ -95,6 +98,7 @@ func TestCommandsFor(t *testing.T) {
 			"s3:DeleteObject", "s3:DeleteObjectVersion",
 		} {
 			require.Contains(t, strs(p), "/blob/add", p)
+			require.Contains(t, strs(p), "/stripe/add", p)
 			require.Contains(t, strs(p), "/index/add", p)
 		}
 	})
@@ -107,7 +111,7 @@ func TestCommandsFor(t *testing.T) {
 		// Parked parts are abandoned and everything else the space still
 		// registers is released.
 		require.ElementsMatch(t,
-			[]string{"/blob/abort", "/blob/remove"},
+			[]string{"/blob/abort", "/blob/remove", "/stripe/remove"},
 			strs("s3:DeleteBucket"))
 	})
 

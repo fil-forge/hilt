@@ -128,7 +128,7 @@ const (
 // command of an upload while the tenant is active, and the read alone while
 // it is write-locked.
 var (
-	fullCommands   = []string{"/blob/abort", "/blob/add", "/blob/remove", "/content/retrieve", "/index/add"}
+	fullCommands   = []string{"/blob/abort", "/blob/add", "/blob/remove", "/content/retrieve", "/index/add", "/stripe/add", "/stripe/remove"}
 	lockedCommands = []string{"/content/retrieve"}
 )
 
