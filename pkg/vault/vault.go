@@ -11,7 +11,8 @@ type Vault interface {
 	// Read returns the value stored at key. It returns [ErrNotFound] if no value
 	// exists for the key.
 	Read(ctx context.Context, key string) ([]byte, error)
-	// Write stores value at key, overwriting any existing value.
+	// Write stores value at key, overwriting any existing value. It does not
+	// retain value after it returns, so the caller may clear it.
 	Write(ctx context.Context, key string, value []byte) error
 	// Delete removes the value at key. It is idempotent: deleting an absent key
 	// returns nil.

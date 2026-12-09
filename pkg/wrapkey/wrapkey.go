@@ -1,17 +1,24 @@
-// Package wrapkey provides the per-tenant X25519 FEE wrap-key primitive Hilt
-// needs: key generation, custody encoding (multiformat-tagged private bytes for
-// the vault), and the did:key / Multikey public-key encoding that Hilt publishes
-// in a tenant's DID document and stores as the FEE recipient kid.
+// Package wrapkey provides the per-tenant FEE wrap-key primitives Hilt needs:
+// key generation, custody encoding (multiformat-tagged private bytes for the
+// vault), and the did:key / Multikey public-key encoding that Hilt publishes in
+// a tenant's DID document.
 //
-// This is deliberately NOT part of ucantone's multikey family. X25519 is a
-// key-agreement key, not a signing key: it is not a ucan.Signer/Verifier and has
-// no UCAN role, so it cannot register as a multikey decoder and does not belong
-// in a UCAN library. The heavy FEE crypto (ECDH-ES+A256KW wrap/unwrap) lives in
-// github.com/filecoin-project/go-fee; Hilt only mints a keypair and encodes its
-// public half. The one thing both sides share is the did:key/Multikey wire
-// format (multicodec x25519-pub 0xec + base58btc), which each implements
-// independently against the standard — pinned here by TestEncodingVector so the
-// two can't drift.
+// Two key types exist. New tenants get a hybrid MLKEM1024-P384 HPKE key
+// ([HybridKeyPair], hybrid.go), named in envelopes by a hash of the public key
+// ([HybridPublicKey.KID]). The X25519 key ([KeyPair]) is kept so that keys
+// minted before the hybrid can still be decoded; its kid is the multibase
+// public key itself.
+//
+// This is deliberately NOT part of ucantone's multikey family. A wrap key is a
+// key-agreement or key-encapsulation key, not a signing key: it is not a
+// ucan.Signer/Verifier and has no UCAN role, so it cannot register as a
+// multikey decoder and does not belong in a UCAN library. The FEE crypto (wrap
+// and unwrap) lives in github.com/filecoin-project/go-fee; Hilt only mints a
+// keypair and encodes its public half. The one thing both sides share is the
+// did:key/Multikey wire format, which each implements independently, pinned
+// here by TestEncodingVector (X25519, multicodec x25519-pub 0xec) and
+// TestHybridVector (hybrid, private-use multicodec 0x300000) so the two can't
+// drift.
 package wrapkey
 
 import (

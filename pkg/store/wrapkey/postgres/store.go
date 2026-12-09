@@ -27,10 +27,15 @@ func New(pool *pgxpool.Pool) *Store {
 }
 
 func (s *Store) Add(ctx context.Context, input wrapkey.Input) error {
+	// The kem column defaults to x25519 for older writers; a caller of this
+	// store must name the type, so a forgotten field cannot mislabel a key.
+	if input.KEM == "" {
+		return errors.New("adding wrap key: no key type (KEM) given")
+	}
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO wrap_key (tenant_id, version, kid, status, epoch, vault_key)
-		VALUES ($1, $2, $3, $4, $5, $6)
-	`, input.Tenant.String(), input.Version, input.KID, wrapkey.Active, input.Epoch, input.VaultKey)
+		INSERT INTO wrap_key (tenant_id, version, kid, kem, status, epoch, vault_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`, input.Tenant.String(), input.Version, input.KID, input.KEM, wrapkey.Active, input.Epoch, input.VaultKey)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.UniqueViolation {
@@ -45,7 +50,7 @@ func (s *Store) Add(ctx context.Context, input wrapkey.Input) error {
 
 func (s *Store) Get(ctx context.Context, tenant did.DID) (wrapkey.Record, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT tenant_id, version, kid, status, epoch, vault_key, created_at, archived_at
+		SELECT tenant_id, version, kid, kem, status, epoch, vault_key, created_at, archived_at
 		FROM wrap_key
 		WHERE tenant_id = $1 AND status = 'active'
 	`, tenant.String())
@@ -61,7 +66,7 @@ func (s *Store) Get(ctx context.Context, tenant did.DID) (wrapkey.Record, error)
 
 func (s *Store) GetVersion(ctx context.Context, tenant did.DID, version int) (wrapkey.Record, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT tenant_id, version, kid, status, epoch, vault_key, created_at, archived_at
+		SELECT tenant_id, version, kid, kem, status, epoch, vault_key, created_at, archived_at
 		FROM wrap_key
 		WHERE tenant_id = $1 AND version = $2
 	`, tenant.String(), version)
@@ -77,7 +82,7 @@ func (s *Store) GetVersion(ctx context.Context, tenant did.DID, version int) (wr
 
 func (s *Store) GetByKID(ctx context.Context, kid string) (wrapkey.Record, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT tenant_id, version, kid, status, epoch, vault_key, created_at, archived_at
+		SELECT tenant_id, version, kid, kem, status, epoch, vault_key, created_at, archived_at
 		FROM wrap_key
 		WHERE kid = $1
 	`, kid)
@@ -93,7 +98,7 @@ func (s *Store) GetByKID(ctx context.Context, kid string) (wrapkey.Record, error
 
 func (s *Store) List(ctx context.Context, tenant did.DID) ([]wrapkey.Record, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT tenant_id, version, kid, status, epoch, vault_key, created_at, archived_at
+		SELECT tenant_id, version, kid, kem, status, epoch, vault_key, created_at, archived_at
 		FROM wrap_key
 		WHERE tenant_id = $1
 		ORDER BY version DESC
@@ -152,13 +157,14 @@ func scanRecord(row pgx.Row) (wrapkey.Record, error) {
 		tenantStr  string
 		version    int
 		kid        string
+		kem        string
 		status     string
 		epoch      int
 		vaultKey   string
 		createdAt  time.Time
 		archivedAt *time.Time
 	)
-	if err := row.Scan(&tenantStr, &version, &kid, &status, &epoch, &vaultKey, &createdAt, &archivedAt); err != nil {
+	if err := row.Scan(&tenantStr, &version, &kid, &kem, &status, &epoch, &vaultKey, &createdAt, &archivedAt); err != nil {
 		return wrapkey.Record{}, err
 	}
 	tenant, err := did.Parse(tenantStr)
@@ -169,6 +175,7 @@ func scanRecord(row pgx.Row) (wrapkey.Record, error) {
 		Tenant:    tenant,
 		Version:   version,
 		KID:       kid,
+		KEM:       wrapkey.KEM(kem),
 		Status:    wrapkey.Status(status),
 		Epoch:     epoch,
 		VaultKey:  vaultKey,

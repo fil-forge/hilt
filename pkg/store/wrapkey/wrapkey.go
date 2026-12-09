@@ -1,9 +1,9 @@
-// Package wrapkey defines the per-tenant X25519 wrap-key registry: the metadata
-// for each version of a tenant's FEE recipient wrap key.
+// Package wrapkey defines the per-tenant wrap-key registry: the metadata for
+// each version of a tenant's FEE recipient wrap key.
 //
 // The registry never holds private key material — the private half of every
 // wrap keypair is sealed in the vault (see [Record.VaultKey]) and only its
-// metadata (kid, version, status, epoch) lives here. Rotated keys are archived
+// metadata (kid, key type, version, status, epoch) lives here. Rotated keys are archived
 // rather than deleted (archive-don't-destroy) so historic FEE envelopes
 // addressed to an older kid remain unwrappable from Hilt's custody.
 package wrapkey
@@ -30,19 +30,37 @@ const (
 	Archived Status = "archived"
 )
 
+// KEM is a wrap key's type: how its sealed private half decodes and how its
+// kid was derived.
+type KEM string
+
+const (
+	// X25519 is an X25519 ECDH-ES key, the type minted before the hybrid. Its
+	// kid is the multibase multicodec-tagged public key, and its private half
+	// decodes with wrapkey.Decode.
+	X25519 KEM = "x25519"
+	// MLKEM1024P384 is an HPKE MLKEM1024-P384 hybrid key, the type every new
+	// tenant gets. Its kid is the hash wrapkey.HybridPublicKey.KID returns, and
+	// its private half decodes with wrapkey.DecodeHybrid.
+	MLKEM1024P384 KEM = "mlkem1024-p384"
+)
+
 // Record is one version of a tenant's wrap key.
 type Record struct {
 	// Tenant is the tenant DID (did:plc) this wrap key belongs to.
 	Tenant did.DID
 	// Version is the 1-based version number, incremented on each rotation.
 	Version int
-	// KID is the fingerprint that identifies this key in FEE envelopes: the
-	// multibase-encoded, multicodec-tagged X25519 public key (the same string
-	// used as the key's did:key identifier). Being content-derived, it names one
-	// specific key forever regardless of any later DID-document change, and it is
-	// what recovery matches an envelope's recipient against. The key material is
-	// recoverable by decoding it, so no separate public-key column is kept.
+	// KID is the fingerprint that identifies this key in FEE envelopes. For an
+	// [MLKEM1024P384] key it is a multibase sha2-256 multihash of the KEM ID
+	// and the public key; for an [X25519] key it is the multibase-encoded,
+	// multicodec-tagged public key itself (the key's did:key identifier).
+	// Being content-derived, it names one specific key forever regardless of
+	// any later DID-document change, and it is what recovery matches an
+	// envelope's recipient against.
 	KID string
+	// KEM is the key's type.
+	KEM KEM
 	// Status is the lifecycle state (active or archived).
 	Status Status
 	// Epoch is the at-rest protection epoch the sealed private half is under.
@@ -63,13 +81,17 @@ type Input struct {
 	Tenant did.DID
 	// Version is the 1-based version number, incremented on each rotation.
 	Version int
-	// KID is the fingerprint that identifies this key in FEE envelopes: the
-	// multibase-encoded, multicodec-tagged X25519 public key (the same string
-	// used as the key's did:key identifier). Being content-derived, it names one
-	// specific key forever regardless of any later DID-document change, and it is
-	// what recovery matches an envelope's recipient against. The key material is
-	// recoverable by decoding it, so no separate public-key column is kept.
+	// KID is the fingerprint that identifies this key in FEE envelopes. For an
+	// [MLKEM1024P384] key it is a multibase sha2-256 multihash of the KEM ID
+	// and the public key; for an [X25519] key it is the multibase-encoded,
+	// multicodec-tagged public key itself (the key's did:key identifier).
+	// Being content-derived, it names one specific key forever regardless of
+	// any later DID-document change, and it is what recovery matches an
+	// envelope's recipient against.
 	KID string
+	// KEM is the key's type. It is required: [Store.Add] refuses an empty
+	// KEM rather than guess one.
+	KEM KEM
 	// Epoch is the at-rest protection epoch the sealed private half is under.
 	// It exists as groundwork for Tier-0 rotation (re-sealing private material
 	// under a new master key); it is 0 until that flow exists.
@@ -82,7 +104,7 @@ type Input struct {
 type Store interface {
 	// Add inserts a new wrap-key record. It returns [store.ErrRecordExists] if a
 	// record already exists for the same (tenant, version), or if adding a second
-	// active key for a tenant.
+	// active key for a tenant. It refuses an input with no KEM.
 	Add(ctx context.Context, input Input) error
 	// Get returns the tenant's current active wrap key. It returns
 	// [store.ErrRecordNotFound] if the tenant has no active key.
