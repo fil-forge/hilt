@@ -11,6 +11,10 @@
 // Each only grows, so the store keeps the largest of each reported for the
 // hour, and the objects a bucket holds at an instant are the difference in
 // the latest hour before it.
+//
+// Stored bytes are kept the same way, as their own two totals: the bytes the
+// bucket has stored and removed, which are the sizes S3 lists for its
+// versions and parts, never the bytes Forge holds for them.
 package usage
 
 import (
@@ -94,6 +98,42 @@ func (h HourlyObjects) Held() uint64 {
 	return h.Added - h.Removed
 }
 
+// StoredCount is the bytes one bucket has stored and removed over its life,
+// as of one hour.
+type StoredCount struct {
+	// Bucket the bytes are in.
+	Bucket did.DID
+	// Tenant the bucket belongs to, or belonged to if it has been deleted.
+	Tenant did.DID
+	// Hour is the start of the hour. It must be a whole hour.
+	Hour time.Time
+	// Added is the bytes the bucket has ever stored, as of the hour. It must
+	// not exceed [MaxBytes].
+	Added uint64
+	// Removed is the bytes the bucket has ever removed, as of the hour. It
+	// must not exceed [MaxBytes].
+	Removed uint64
+}
+
+// HourlyStored is the bytes a bucket had stored and removed as of one hour.
+type HourlyStored struct {
+	// Hour is the start of the hour, in UTC.
+	Hour time.Time
+	// Added is the bytes the bucket had ever stored.
+	Added uint64
+	// Removed is the bytes the bucket had ever removed.
+	Removed uint64
+}
+
+// Held returns the bytes the bucket held: those stored less those removed,
+// and none when more are recorded removed than stored.
+func (h HourlyStored) Held() uint64 {
+	if h.Removed >= h.Added {
+		return 0
+	}
+	return h.Added - h.Removed
+}
+
 type Store interface {
 	// SetEgress stores the counts a provider reported. A count larger than
 	// the one the provider last reported for its bucket and hour takes its
@@ -124,6 +164,12 @@ type Store interface {
 	// bucket did not change is absent, and the bucket held then what the
 	// hour before it says.
 	BucketObjects(ctx context.Context, bucket did.DID, from, to time.Time) ([]HourlyObjects, error)
+	// SetStored stores the stored bytes a provider reported, as SetObjects
+	// stores object counts, a total exceeding [MaxBytes] being refused.
+	SetStored(ctx context.Context, provider did.DID, counts []StoredCount) error
+	// BucketStored returns what is needed to say how many bytes a bucket
+	// held at any instant in (from, to], as BucketObjects does for objects.
+	BucketStored(ctx context.Context, bucket did.DID, from, to time.Time) ([]HourlyStored, error)
 }
 
 // Validate checks the counts of one report as [Store.SetEgress] states. The
@@ -204,6 +250,46 @@ func ValidateObjectCounts(counts []ObjectCount) error {
 		k := key{c.Bucket, c.Hour.Unix()}
 		if _, ok := seen[k]; ok {
 			return invalidObjects("a bucket and hour may appear once")
+		}
+		seen[k] = struct{}{}
+	}
+	return nil
+}
+
+// ValidateStored checks the stored bytes of one report as [Store.SetStored]
+// states.
+func ValidateStored(provider did.DID, counts []StoredCount) error {
+	if provider == did.Undef {
+		return invalidStored("provider is required")
+	}
+	for _, c := range counts {
+		if c.Tenant == did.Undef {
+			return invalidStored("tenant is required")
+		}
+	}
+	return ValidateStoredCounts(counts)
+}
+
+// ValidateStoredCounts checks what a report says of each bucket and hour,
+// whoever the buckets belong to, as [ValidateCounts] does for egress.
+func ValidateStoredCounts(counts []StoredCount) error {
+	type key struct {
+		bucket did.DID
+		hour   int64
+	}
+	seen := make(map[key]struct{}, len(counts))
+	for _, c := range counts {
+		switch {
+		case c.Bucket == did.Undef:
+			return invalidStored("bucket is required")
+		case !c.Hour.Equal(c.Hour.Truncate(time.Hour)):
+			return invalidStored("hour must be a whole hour")
+		case c.Added > MaxBytes || c.Removed > MaxBytes:
+			return invalidStored("count is too large")
+		}
+		k := key{c.Bucket, c.Hour.Unix()}
+		if _, ok := seen[k]; ok {
+			return invalidStored("a bucket and hour may appear once")
 		}
 		seen[k] = struct{}{}
 	}

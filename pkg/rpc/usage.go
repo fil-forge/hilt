@@ -46,7 +46,8 @@ type BucketOwners interface {
 
 // NewReportUsageHandler handles /s3/usage/report — a gateway's own counts of
 // what it did and what it holds: the bytes it sent to its clients from each
-// bucket in each hour, and the objects each bucket has gained and lost. The
+// bucket in each hour, and the objects and bytes each bucket has gained and
+// lost. The
 // gateway invokes it on its own authority, so the route is served behind the
 // check that the issuer is a registered provider (see pkg/fx); what is
 // checked here is that each bucket is one that provider serves.
@@ -82,8 +83,8 @@ func NewReportUsageHandler(logger *zap.Logger, buckets bucket.Store, counts usag
 // only when it is not well formed. Every count is checked for that, those of
 // a bucket that would be left out included.
 //
-// The egress is stored before the object counts, each together or not at
-// all. A report that fails between the two is one the gateway sends again,
+// The egress is stored before the object counts, and those before the stored
+// bytes, each together or not at all. A report that fails between the two is one the gateway sends again,
 // and storing a count twice changes nothing.
 func ReportUsage(ctx context.Context, log *zap.Logger, buckets BucketOwners, counts usagestore.Store, provider did.DID, args *usage.ReportArguments) (*usage.ReportOK, error) {
 	total := 0
@@ -91,6 +92,9 @@ func ReportUsage(ctx context.Context, log *zap.Logger, buckets BucketOwners, cou
 		total += len(space.Hours)
 	}
 	for _, space := range args.Objects {
+		total += len(space.Hours)
+	}
+	for _, space := range args.Stored {
 		total += len(space.Hours)
 	}
 	if total > MaxReportCounts {
@@ -113,6 +117,15 @@ func ReportUsage(ctx context.Context, log *zap.Logger, buckets BucketOwners, cou
 		}
 	}
 	if err := usagestore.ValidateObjectCounts(allObjects); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidUsageReport, err)
+	}
+	allStored := make([]usagestore.StoredCount, 0, total)
+	for _, space := range args.Stored {
+		for _, h := range space.Hours {
+			allStored = append(allStored, usagestore.StoredCount{Bucket: space.Space, Hour: time.Unix(h.Hour, 0).UTC(), Added: h.Added, Removed: h.Removed})
+		}
+	}
+	if err := usagestore.ValidateStoredCounts(allStored); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUsageReport, err)
 	}
 
@@ -180,6 +193,17 @@ func ReportUsage(ctx context.Context, log *zap.Logger, buckets BucketOwners, cou
 			objects = append(objects, c)
 		}
 	}
+	stored := make([]usagestore.StoredCount, 0, len(allStored))
+	for _, c := range allStored {
+		tenant, ok, err := tenantOf(c.Bucket)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			c.Tenant = tenant
+			stored = append(stored, c)
+		}
+	}
 
 	if err := counts.SetEgress(ctx, provider, egress); err != nil {
 		if errors.Is(err, store.ErrInvalidArgument) {
@@ -192,6 +216,12 @@ func ReportUsage(ctx context.Context, log *zap.Logger, buckets BucketOwners, cou
 			return nil, fmt.Errorf("%w: %w", ErrInvalidUsageReport, err)
 		}
 		return nil, fmt.Errorf("storing object counts: %w", err)
+	}
+	if err := counts.SetStored(ctx, provider, stored); err != nil {
+		if errors.Is(err, store.ErrInvalidArgument) {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidUsageReport, err)
+		}
+		return nil, fmt.Errorf("storing stored bytes: %w", err)
 	}
 	return &usage.ReportOK{Warnings: warnings}, nil
 }

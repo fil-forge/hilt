@@ -352,3 +352,44 @@ func TestObjectCountIsZeroWithoutAReport(t *testing.T) {
 	require.Equal(t, uint64(1024), samples[0].BytesStored)
 	require.Zero(t, samples[0].ObjectCount)
 }
+
+// reportStored stores what a gateway would report of a bucket's bytes as of
+// an hour: how many it has ever stored and removed.
+func reportStored(t *testing.T, seen *sampled, bucket did.DID, hour time.Time, added, removed uint64) {
+	t.Helper()
+	owner, err := seen.buckets.Owner(t.Context(), bucket)
+	require.NoError(t, err)
+	require.NoError(t, seen.usage.SetStored(t.Context(), owner.Provider, []usagestore.StoredCount{
+		{Bucket: bucket, Tenant: owner.Tenant, Hour: hour, Added: added, Removed: removed},
+	}))
+}
+
+// A bucket's bytes stored are what its gateway reported, held from the hour
+// of each report until the next. Before the gateway first reported them,
+// they are the upload service's.
+func TestBytesStoredComeFromTheGatewaysReportsOnceItSendsThem(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 30, 0, 0, time.UTC)
+	svc, bucketA, _, seen := setup(t, metricssvc.WithClock(func() time.Time { return now }))
+	from := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	hour := func(h int) time.Time { return time.Date(2026, 1, 1, h, 0, 0, 0, time.UTC) }
+
+	items := []metricscmds.SampleItem{}
+	for _, end := range []time.Time{hour(9), hour(10), hour(11), hour(12), now} {
+		items = append(items, metricscmds.SampleItem{Timestamp: end.Unix(), BytesStored: 777})
+	}
+	seen.series[bucketA] = items
+
+	// The gateway first reports stored bytes in the hour from 10:00.
+	reportStored(t, seen, bucketA, hour(10), 5000, 1000)
+	// More recorded removed than stored reads as an empty bucket.
+	reportStored(t, seen, bucketA, hour(11), 5000, 6000)
+	reportStored(t, seen, bucketA, hour(12), 9000, 6000)
+
+	samples, err := svc.Bucket(t.Context(), "tenant-1", "bucket-a", from, now, time.Hour)
+	require.NoError(t, err)
+	got := []uint64{}
+	for _, s := range samples {
+		got = append(got, s.BytesStored)
+	}
+	require.Equal(t, []uint64{777, 777, 4000, 0, 3000}, got)
+}

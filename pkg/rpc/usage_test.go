@@ -349,3 +349,73 @@ func TestReportUsageLimitsEgressAndObjectCountsTogether(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, ok.Warnings)
 }
+
+func (f *usageFixture) storedBytes(t *testing.T, bucket did.DID) []usagestore.HourlyStored {
+	t.Helper()
+	got, err := f.counts.BucketStored(t.Context(), bucket, usageHour0, usageHour1.Add(time.Hour))
+	require.NoError(t, err)
+	return got
+}
+
+// The stored bytes go into the store beside the object counts, and a bucket
+// left out is left out of both, with one warning.
+func TestReportUsageStoresStoredBytes(t *testing.T) {
+	f := newUsageFixture(t)
+	unknown := testutil.RandomDID(t)
+	one := []usage.HourObjects{{Hour: usageHour0.Unix(), Added: 1}}
+	bytesOf := func(added, removed uint64) []usage.HourStored {
+		return []usage.HourStored{{Hour: usageHour0.Unix(), Added: added, Removed: removed}}
+	}
+
+	ok, err := f.reportAll(t, &usage.ReportArguments{
+		Objects: []usage.SpaceObjects{{Space: f.bucket, Hours: one}, {Space: unknown, Hours: one}},
+		Stored:  []usage.SpaceStored{{Space: f.bucket, Hours: bytesOf(6<<20, 1<<20)}, {Space: unknown, Hours: bytesOf(9, 0)}},
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, []usage.Warning{{Name: usage.UnknownBucketWarningName, Message: ok.Warnings[0].Message, Space: unknown}}, ok.Warnings)
+	require.Equal(t, []usagestore.HourlyStored{{Hour: usageHour0, Added: 6 << 20, Removed: 1 << 20}}, f.storedBytes(t, f.bucket))
+	require.Equal(t, []usagestore.HourlyObjects{{Hour: usageHour0, Added: 1}}, f.storedObjects(t, f.bucket))
+	require.Empty(t, f.storedBytes(t, unknown))
+}
+
+func TestReportUsageRefusesStoredBytesThatAreNotWellFormed(t *testing.T) {
+	f := newUsageFixture(t)
+	good := usage.HourStored{Hour: usageHour0.Unix(), Added: 10}
+
+	for name, bad := range map[string][]usage.SpaceStored{
+		"part of an hour":   {{Space: f.bucket, Hours: []usage.HourStored{good, {Hour: usageHour1.Unix() + 1, Added: 1}}}},
+		"added too large":   {{Space: f.bucket, Hours: []usage.HourStored{good, {Hour: usageHour1.Unix(), Added: usagestore.MaxBytes + 1}}}},
+		"removed too large": {{Space: f.bucket, Hours: []usage.HourStored{good, {Hour: usageHour1.Unix(), Removed: usagestore.MaxBytes + 1}}}},
+		"hour twice":        {{Space: f.bucket, Hours: []usage.HourStored{good, good}}},
+	} {
+		ok, err := f.reportAll(t, &usage.ReportArguments{
+			Objects: []usage.SpaceObjects{{Space: f.bucket, Hours: []usage.HourObjects{{Hour: usageHour0.Unix(), Added: 1}}}},
+			Stored:  bad,
+		})
+		require.ErrorIs(t, err, rpc.ErrInvalidUsageReport, name)
+		require.Nil(t, ok, name)
+		// None of a refused report is stored, its object counts included.
+		require.Empty(t, f.storedObjects(t, f.bucket), name)
+		require.Empty(t, f.storedBytes(t, f.bucket), name)
+	}
+}
+
+// Stored bytes count toward the limit on a report's counts.
+func TestReportUsageLimitsStoredBytesWithTheOtherCounts(t *testing.T) {
+	f := newUsageFixture(t)
+	held := make([]usage.HourObjects, rpc.MaxReportCounts/2+1)
+	kept := make([]usage.HourStored, rpc.MaxReportCounts/2+1)
+	for i := range held {
+		hour := usageHour0.Add(time.Duration(i) * time.Hour).Unix()
+		held[i] = usage.HourObjects{Hour: hour, Added: 1}
+		kept[i] = usage.HourStored{Hour: hour, Added: 1}
+	}
+
+	_, err := f.reportAll(t, &usage.ReportArguments{
+		Objects: []usage.SpaceObjects{{Space: f.bucket, Hours: held}},
+		Stored:  []usage.SpaceStored{{Space: f.bucket, Hours: kept}},
+	})
+
+	require.ErrorIs(t, err, rpc.ErrTooManyCounts)
+}
