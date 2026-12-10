@@ -17,8 +17,8 @@ func makeStore(t *testing.T) wrapkey.Store {
 }
 
 // dummyKID builds a unique, stable stand-in kid for a (tenant, version) in
-// tests. Real kids are the multibase multicodec-tagged X25519 public key; the
-// store only cares that it is a unique string.
+// tests. Real kids are derived from the public key (see wrapkey.Record.KID);
+// the store only cares that it is a unique string.
 func dummyKID(tenant did.DID, version int) string {
 	return fmt.Sprintf("z6LSkid-%s-%d", tenant.String(), version)
 }
@@ -31,6 +31,7 @@ func randomInput(t *testing.T) wrapkey.Input {
 		Tenant:   tenant,
 		Version:  1,
 		KID:      dummyKID(tenant, 1),
+		KEM:      wrapkey.X25519,
 		Epoch:    0,
 		VaultKey: wrapkey.VaultKey(tenant, 1),
 	}
@@ -52,6 +53,31 @@ func TestWrapKeyStore(t *testing.T) {
 		require.Equal(t, rec.VaultKey, got.VaultKey)
 		require.False(t, got.CreatedAt.IsZero())
 		require.True(t, got.ArchivedAt.IsZero())
+	})
+
+	t.Run("stores the key type and requires one", func(t *testing.T) {
+		legacy := randomInput(t)
+		require.NoError(t, s.Add(t.Context(), legacy))
+		got, err := s.Get(t.Context(), legacy.Tenant)
+		require.NoError(t, err)
+		require.Equal(t, wrapkey.X25519, got.KEM)
+
+		hybrid := randomInput(t)
+		hybrid.KEM = wrapkey.MLKEM1024P384
+		require.NoError(t, s.Add(t.Context(), hybrid))
+		got, err = s.GetByKID(t.Context(), hybrid.KID)
+		require.NoError(t, err)
+		require.Equal(t, wrapkey.MLKEM1024P384, got.KEM)
+
+		unknown := randomInput(t)
+		unknown.KEM = "rsa"
+		require.Error(t, s.Add(t.Context(), unknown))
+
+		untyped := randomInput(t)
+		untyped.KEM = ""
+		require.Error(t, s.Add(t.Context(), untyped))
+		_, err = s.Get(t.Context(), untyped.Tenant)
+		require.ErrorIs(t, err, store.ErrRecordNotFound)
 	})
 
 	t.Run("Get returns a specific version", func(t *testing.T) {
@@ -136,6 +162,7 @@ func TestWrapKeyStore(t *testing.T) {
 			Tenant:   tenant,
 			Version:  2,
 			KID:      dummyKID(tenant, 2),
+			KEM:      wrapkey.X25519,
 			VaultKey: wrapkey.VaultKey(tenant, 2),
 		}
 		require.NoError(t, s.Add(t.Context(), v2))
@@ -182,6 +209,7 @@ func TestWrapKeyStore(t *testing.T) {
 			Tenant:   tenant,
 			Version:  2,
 			KID:      dummyKID(tenant, 2),
+			KEM:      wrapkey.X25519,
 			VaultKey: wrapkey.VaultKey(tenant, 2),
 		}
 		require.NoError(t, s.Add(t.Context(), v2))
