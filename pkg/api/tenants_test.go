@@ -285,35 +285,36 @@ func TestProvisionTenantHandler(t *testing.T) {
 		require.Equal(t, deps.product, deps.lastAddArgs.Product)
 		require.Equal(t, map[string]string{"external_id": "tenant-1"}, deps.lastAddArgs.Details)
 
-		// An active wrap key (version 1) was registered, keyed by its fingerprint
-		// (the multicodec-tagged public key), not a DID URL.
+		// An active hybrid wrap key (version 1) was registered, keyed by its
+		// fingerprint, not a DID URL.
 		wrapRec, err := deps.wrapKeys.Get(ctx, stored.ID)
 		require.NoError(t, err)
 		require.Equal(t, 1, wrapRec.Version)
 		require.Equal(t, wrapkeystore.Active, wrapRec.Status)
-		require.NotEmpty(t, wrapRec.KID)
+		require.Equal(t, wrapkeystore.MLKEM1024P384, wrapRec.KEM)
 
-		// The wrap private half was sealed at its own path, decodes to X25519, and
-		// its public key is exactly the kid.
+		// The wrap private half was sealed at its own path in component form,
+		// decodes to an MLKEM1024-P384 key, and its public key hashes to the
+		// kid.
 		require.Equal(t, wrapkeystore.VaultKey(stored.ID, 1), wrapRec.VaultKey)
 		sealed, err := deps.secrets.Read(ctx, wrapkeystore.VaultKey(stored.ID, 1))
 		require.NoError(t, err)
-		kp, err := wrapkey.Decode(sealed)
+		kp, err := wrapkey.DecodeHybrid(sealed)
 		require.NoError(t, err)
-		require.Equal(t, kp.Public().String(), wrapRec.KID)
+		require.Equal(t, kp.Public().KID(), wrapRec.KID)
 
 		// The kid resolves back to its record (the recovery lookup).
 		byKID, err := deps.wrapKeys.GetByKID(ctx, wrapRec.KID)
 		require.NoError(t, err)
 		require.Equal(t, stored.ID, byKID.Tenant)
 
-		// The published genesis operation carries the wrap public key at the fixed
-		// fragment "wrap" (discovery only), alongside "hilt".
+		// The published genesis operation carries the hybrid public key at the
+		// fixed fragment "wrap" (discovery only), alongside "hilt".
 		op := parseSignedOp(t, deps.lastOp)
 		require.Contains(t, op.VerificationMethods, "hilt")
 		wrapVM, ok := op.VerificationMethods["wrap"]
 		require.True(t, ok, "genesis op missing wrap verification method")
-		require.Equal(t, "did:key:"+wrapRec.KID, wrapVM.String())
+		require.Equal(t, kp.KeyDID().String(), wrapVM.String())
 	})
 
 	t.Run("a tenantId holding a slash is refused", func(t *testing.T) {
@@ -640,9 +641,13 @@ func setupDelete(t *testing.T, status tenant.Status) (*echo.Echo, *deleteDeps) {
 	signer, err := secp256k1.Generate()
 	require.NoError(t, err)
 	key := signer.KeyDID()
+	// The genesis op carries the hybrid wrap key at #wrap, as every
+	// provisioned tenant's does, so deletion handles the full-size op.
+	wrapKP, err := wrapkey.GenerateHybrid()
+	require.NoError(t, err)
 	tenantID, genesis, err := plc.New(signer,
 		plc.WithRotationKeys(key),
-		plc.WithVerificationMethods(map[string]did.DID{"hilt": key}),
+		plc.WithVerificationMethods(map[string]did.DID{"hilt": key, wrapkey.Fragment: wrapKP.KeyDID()}),
 	)
 	require.NoError(t, err)
 
@@ -677,13 +682,12 @@ func setupDelete(t *testing.T, status tenant.Status) (*echo.Echo, *deleteDeps) {
 	// Every provisioned tenant has an active wrap key; seed a real keypair —
 	// sealed exactly as provisioning would — so deletion has wrap-key state to
 	// cascade and any path/encoding mismatch surfaces here too.
-	wrapKP, err := wrapkey.Generate()
-	require.NoError(t, err)
 	require.NoError(t, deps.secrets.Write(ctx, wrapkeystore.VaultKey(tenantID, 1), wrapKP.Bytes()))
 	require.NoError(t, deps.wrapKeys.Add(ctx, wrapkeystore.Input{
 		Tenant:   tenantID,
 		Version:  1,
-		KID:      wrapKP.Public().String(),
+		KID:      wrapKP.Public().KID(),
+		KEM:      wrapkeystore.MLKEM1024P384,
 		VaultKey: wrapkeystore.VaultKey(tenantID, 1),
 	}))
 

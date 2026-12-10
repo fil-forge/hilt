@@ -100,13 +100,13 @@ func (s *Service) Provision(ctx context.Context, externalID string) (tenantstore
 	}
 	key := signer.KeyDID()
 
-	// Generate the tenant's X25519 FEE wrap key. This is distinct from the
-	// signing/rotation key above: it is only ever used as an ECDH recipient
-	// for wrapping content-encryption keys, never for signing. It is published
-	// in the genesis operation at the fixed fragment #wrap for discovery of
-	// the current key; recovery keys off the fingerprint (kid), not the
-	// fragment.
-	wrapKeyPair, err := wrapkey.Generate()
+	// Generate the tenant's FEE wrap key, an HPKE MLKEM1024-P384 hybrid key.
+	// This is distinct from the signing/rotation key above: it is only ever
+	// used as an HPKE recipient for wrapping content-encryption keys, never
+	// for signing. It is published in the genesis operation at the fixed
+	// fragment #wrap for discovery of the current key; recovery keys off the
+	// fingerprint (kid), not the fragment.
+	wrapKeyPair, err := wrapkey.GenerateHybrid()
 	if err != nil {
 		return tenantstore.Record{}, false, fmt.Errorf("generating wrap key: %w", err)
 	}
@@ -142,7 +142,8 @@ func (s *Service) Provision(ctx context.Context, externalID string) (tenantstore
 
 	// Persist the private keys before publishing so they are never lost, signing
 	// key then wrap key. Store the multiformat-tagged bytes (Bytes()) so each key
-	// type is recoverable on decode rather than assumed.
+	// type is recoverable on decode rather than assumed; the wrap key's are its
+	// component form (ML-KEM-1024 seed and P-384 scalar).
 	if err := s.secrets.Write(ctx, signingVaultKey, signer.Bytes()); err != nil {
 		log.Error("storing signing key", zap.Error(err))
 		return tenantstore.Record{}, false, fmt.Errorf("storing signing key: %w", err)
@@ -151,7 +152,10 @@ func (s *Service) Provision(ctx context.Context, externalID string) (tenantstore
 		s.cleanupKey(ctx, log, signingVaultKey)
 	})
 
-	if err := s.secrets.Write(ctx, wrapVaultKey, wrapKeyPair.Bytes()); err != nil {
+	sealedWrapKey := wrapKeyPair.Bytes()
+	err = s.secrets.Write(ctx, wrapVaultKey, sealedWrapKey)
+	clear(sealedWrapKey) // Write does not retain it; drop this copy now.
+	if err != nil {
 		log.Error("storing wrap key", zap.Error(err))
 		runCleanups()
 		return tenantstore.Record{}, false, fmt.Errorf("storing wrap key: %w", err)
@@ -181,13 +185,13 @@ func (s *Service) Provision(ctx context.Context, externalID string) (tenantstore
 	// Record the active wrap key (version 1) before the tenant row. The tenant
 	// row is the final "commit" write and the key the idempotency check reads,
 	// so recording the wrap key first guarantees a persisted tenant always has
-	// a wrap-key entry. Its kid is the public-key fingerprint (the multibase
-	// multicodec-tagged X25519 public key); the private half stays sealed in
-	// the vault.
+	// a wrap-key entry. Its kid is the public-key fingerprint (a hash of the
+	// hybrid public key); the private half stays sealed in the vault.
 	if err := s.wrapKeys.Add(ctx, wrapkeystore.Input{
 		Tenant:   tenantID,
 		Version:  1,
-		KID:      wrapKeyPair.Public().String(),
+		KID:      wrapKeyPair.Public().KID(),
+		KEM:      wrapkeystore.MLKEM1024P384,
 		VaultKey: wrapVaultKey,
 	}); err != nil {
 		log.Error("storing wrap key record", zap.Error(err))
@@ -216,7 +220,10 @@ func (s *Service) Provision(ctx context.Context, externalID string) (tenantstore
 	if err != nil {
 		return tenantstore.Record{}, false, fmt.Errorf("loading created tenant: %w", err)
 	}
-	log.Info("provisioned tenant")
+	// The kid is public: it is what an envelope's recipient header names.
+	log.Info("provisioned tenant",
+		zap.String("wrap_kid", wrapKeyPair.Public().KID()),
+		zap.String("wrap_kem", string(wrapkeystore.MLKEM1024P384)))
 	return rec, true, nil
 }
 
