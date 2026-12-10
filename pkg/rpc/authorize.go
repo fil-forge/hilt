@@ -58,7 +58,8 @@ func NewAuthorizeRequestHandler(
 // credential for either kind of key. The cleanup commands among them are also
 // issued by the tenant, lasting CleanupLifetime past the request delegations'
 // day, with the bucket's root delegation
-// (see issueCleanupDelegations). The reply also carries the access key's
+// (see issueTenantDelegations), and so is the catalog ship's /blob/add, until
+// a second before the key's own delegations expire. The reply also carries the access key's
 // grants over each bucket the request acts on, with the buckets' roots, which
 // Authorize reads in the snapshot the decision is read in. It returns the result and the
 // delegation blocks to attach to the response. It is factored out of the handler so it can
@@ -155,7 +156,10 @@ func AuthorizeRequest(
 		proofSet[link] = chain
 	}
 	if bucketID != nil {
-		cleanup, root, err := issueCleanupDelegations(ctx, authorizer, delegations, authz.Tenant.ID, issuer, *bucketID, perm)
+		// The tenant's /blob/add expires a second before the key's, so the
+		// gateway, which takes the longest-lived chain first, signs with the
+		// key's while it stands and with the tenant's only once it is revoked.
+		tenantIssued, root, err := issueTenantDelegations(ctx, authorizer, delegations, authz.Tenant.ID, issuer, *bucketID, perm, exp-1)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -164,15 +168,15 @@ func AuthorizeRequest(
 			// The tenant-issued delegations reach the bucket through its root,
 			// so each is keyed to the two-link chain, and the root rides back
 			// once with them.
-			for _, d := range cleanup {
+			for _, d := range tenantIssued {
 				proofSet[d.Link()] = []cid.Cid{root.Link(), d.Link()}
 			}
-			issued = append(issued, cleanup...)
+			issued = append(issued, tenantIssued...)
 			if !grants.Has(root) {
 				issued = append(issued, root)
 			}
-		case hasCleanupCommands(perm):
-			logger.Warn("no root delegation for the bucket; issuing no cleanup delegations", zap.Stringer("bucket", bucketID))
+		case hasCleanupCommands(perm) || permissionShips(perm):
+			logger.Warn("no root delegation for the bucket; issuing no tenant delegations", zap.Stringer("bucket", bucketID))
 		}
 	}
 
@@ -222,28 +226,43 @@ func permissionCleanupCommands(perm string) []ucan.Command {
 
 func hasCleanupCommands(perm string) bool { return len(permissionCleanupCommands(perm)) > 0 }
 
-// issueCleanupDelegations issues, for each cleanup command the permission's
+// permissionShips reports whether the permission's commands include
+// /blob/add, which the gateway also ships the bucket's catalog with after the
+// request.
+func permissionShips(perm string) bool {
+	return slices.Contains(s3perm.CommandsFor(perm), blob.Add.Command)
+}
+
+// issueTenantDelegations issues, for each cleanup command the permission's
 // commands include, a delegation from the tenant to audience over the bucket
 // that lasts CleanupLifetime past the next UTC midnight plus the max clock
-// skew, and returns them with the bucket's root
-// delegation, which their chains go through. It issues nothing, and returns
-// no root, when the permission has no cleanup commands or the bucket has no
-// root.
+// skew, and, when they include /blob/add, a /blob/add delegation from the
+// tenant expiring at shipExp, a second before the access key's own
+// delegations. It
+// returns them with the bucket's root delegation, which their chains go
+// through. It issues nothing, and returns no root, when the permission has
+// none of these commands or the bucket has no root.
 //
 // The access-key-signed delegations expire with the key and with the derived
 // signing key at midnight, which is right for authorizing requests but cuts
 // short cleanup the gateway schedules for later. These do not pass through
 // the access key, so a key that expires, is deleted or is rotated leaves the
-// cleanup of work already done able to finish. They grant nothing beyond the
+// cleanup of work already done able to finish. A write's catalog ships after
+// the request too, and the revocations of a disabled tenant, a policy write or
+// a deleted key would otherwise strand a segment sealed after them. The ship
+// delegation ends with the key's, so a disabled tenant's gateway holds it
+// until then: at most the next UTC midnight plus the clock skew and
+// AsyncOverhang, about 28 hours. They grant nothing beyond the
 // commands the request was authorized for, over the bucket it addressed. The
 // gateway must not let them authorize requests: it accepts a request locally
 // only on a chain the access key issued.
-func issueCleanupDelegations(ctx context.Context, authorizer *auth.Authorizer, delegations delegationstore.Store, tenantID, audience, bucketID did.DID, perm string) ([]ucan.Delegation, ucan.Delegation, error) {
+func issueTenantDelegations(ctx context.Context, authorizer *auth.Authorizer, delegations delegationstore.Store, tenantID, audience, bucketID did.DID, perm string, shipExp ucan.UnixTimestamp) ([]ucan.Delegation, ucan.Delegation, error) {
 	cmds := permissionCleanupCommands(perm)
-	if len(cmds) == 0 {
+	ships := permissionShips(perm)
+	if len(cmds) == 0 && !ships {
 		return nil, nil, nil
 	}
-	chain, _, err := delegations.ProofChain(ctx, tenantID, cmds[0], bucketID)
+	chain, _, err := delegations.ProofChain(ctx, tenantID, blob.Add.Command, bucketID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("finding the bucket's root delegation: %w", err)
 	}
@@ -262,11 +281,18 @@ func issueCleanupDelegations(ctx context.Context, authorizer *auth.Authorizer, d
 	// midnight gives cleanup scheduled at any point in the day its full
 	// CleanupLifetime.
 	exp := ucan.UnixTimestamp(nextUTCMidnight(time.Now()).Add(sigv4.MaxClockSkew).Add(CleanupLifetime).Unix())
-	out := make([]ucan.Delegation, 0, len(cmds))
+	out := make([]ucan.Delegation, 0, len(cmds)+1)
 	for _, cmd := range cmds {
 		d, err := delegation.Delegate(tenant, audience, bucketID, cmd, delegation.WithExpiration(exp))
 		if err != nil {
 			return nil, nil, fmt.Errorf("delegating %s: %w", cmd, err)
+		}
+		out = append(out, d)
+	}
+	if ships {
+		d, err := delegation.Delegate(tenant, audience, bucketID, blob.Add.Command, delegation.WithExpiration(shipExp))
+		if err != nil {
+			return nil, nil, fmt.Errorf("delegating %s: %w", blob.Add.Command, err)
 		}
 		out = append(out, d)
 	}
