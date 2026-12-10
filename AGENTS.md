@@ -374,6 +374,12 @@ and `sprue` (the upload service; mirror its patterns where relevant).
   keys are **ephemeral** — used once to sign the bucket→tenant root delegation, then
   discarded (never vaulted). Delegations are issued with `ucan/delegation.Delegate`;
   proof chains come from `delegation.Store.ProofChain`.
+  Tenant FEE wrap keys are HPKE MLKEM1024-P384 (`pkg/wrapkey`): the public key
+  is published at `#wrap` as a did:key tagged with private-use multicodec
+  0x300000 (about 2.3K characters, so the PLC directory must accept did:keys
+  that long), the private key is sealed in component form (ML-KEM seed and
+  P-384 scalar) tagged 0x300001, and the kid is a hash of the public key
+  (`HybridPublicKey.KID`). X25519 decoding stays for keys minted before it.
 - **Terminology**: a UCAN delegation is *issued* (or *re-delegated*), never *minted*.
   Use "issue" in prose, comments, and commit messages.
 - **Config**: surface new settings as a sub-config field, wire it through

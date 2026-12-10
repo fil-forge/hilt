@@ -184,9 +184,13 @@ func deleteSetup(t *testing.T, status tenant.Status, wrap ...func(*tenantqueue.D
 	signer, err := secp256k1.Generate()
 	require.NoError(t, err)
 	key := signer.KeyDID()
+	// The genesis op carries the hybrid wrap key at #wrap, as every
+	// provisioned tenant's does, so deletion handles the full-size op.
+	wrapKP, err := wrapkey.GenerateHybrid()
+	require.NoError(t, err)
 	tenantID, genesis, err := plc.New(signer,
 		plc.WithRotationKeys(key),
-		plc.WithVerificationMethods(map[string]did.DID{"hilt": key}),
+		plc.WithVerificationMethods(map[string]did.DID{"hilt": key, wrapkey.Fragment: wrapKP.KeyDID()}),
 	)
 	require.NoError(t, err)
 	var genesisJSON, tombstoneJSON bytes.Buffer
@@ -215,11 +219,9 @@ func deleteSetup(t *testing.T, status tenant.Status, wrap ...func(*tenantqueue.D
 	require.NoError(t, tenants.Add(ctx, tenantID, "tenant-1", tenant.Active))
 	require.NoError(t, secrets.Write(ctx, vault.TenantKeyPath(tenantID), signer.Bytes()))
 
-	wrapKP, err := wrapkey.Generate()
-	require.NoError(t, err)
 	wrapPath := wrapkeystore.VaultKey(tenantID, 1)
 	require.NoError(t, secrets.Write(ctx, wrapPath, wrapKP.Bytes()))
-	require.NoError(t, wrapKeys.Add(ctx, wrapkeystore.Input{Tenant: tenantID, Version: 1, KID: wrapKP.Public().String(), VaultKey: wrapPath}))
+	require.NoError(t, wrapKeys.Add(ctx, wrapkeystore.Input{Tenant: tenantID, Version: 1, KID: wrapKP.Public().KID(), KEM: wrapkeystore.MLKEM1024P384, VaultKey: wrapPath}))
 
 	require.NoError(t, principals.Add(ctx, tenantID, "user-1"))
 	require.NoError(t, principals.Add(ctx, tenantID, "user-2"))
