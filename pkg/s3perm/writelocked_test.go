@@ -10,6 +10,7 @@ import (
 	"github.com/fil-forge/libforge/commands/blob"
 	"github.com/fil-forge/libforge/commands/content"
 	"github.com/fil-forge/libforge/commands/index"
+	"github.com/fil-forge/libforge/commands/stripe"
 	"github.com/stretchr/testify/require"
 )
 
@@ -90,8 +91,8 @@ func TestWriteLockedGrantsCoverAnUploadsCommands(t *testing.T) {
 
 	// s3:DeleteObject alone lacks only /blob/abort.
 	del := names("s3:DeleteObject")
-	for _, cmd := range []string{blob.Add.Command.String(), index.Add.Command.String(), content.Retrieve.Command.String(), blob.Remove.Command.String()} {
-		require.Contains(t, del, cmd)
+	for _, cmd := range []string{blob.Add.Command.String(), stripe.Add.Command.String(), index.Add.Command.String(), content.Retrieve.Command.String(), blob.Remove.Command.String(), stripe.Remove.Command.String()} {
+		require.Contains(t, del, cmd, cmd)
 	}
 	require.NotContains(t, del, blob.Abort.Command.String())
 	// The reads alone hold /content/retrieve and nothing an upload writes with.

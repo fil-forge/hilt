@@ -81,7 +81,7 @@ var writeLockedKeeps = map[string]bool{
 //
 // The Forge commands of the kept permissions overlap with those of an
 // upload: a delete changes the catalog, so s3:DeleteObject carries
-// /blob/add and /index/add as s3:PutObject does. A key's grants therefore do
+// /blob/add, /stripe/add and /index/add as s3:PutObject does. A key's grants therefore do
 // not by themselves stop an upload, and a gateway deciding a request from
 // what it has cached must decide it on the S3 permissions it was given.
 func KeptWhenWriteLocked(permission string) bool {

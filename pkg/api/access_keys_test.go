@@ -154,12 +154,11 @@ func TestCreateAccessKeyHandler(t *testing.T) {
 		_, err = deps.vault.Read(ctx, "/tenant/"+deps.tenantID.String()+"/access-key/"+akID.String())
 		require.NoError(t, err)
 
-		// 5 delegations: /content/retrieve + /blob/add + /index/add +
-		// /blob/abort + /blob/remove, all scoped to the bucket, issued by the
-		// tenant to the access key.
+		// One delegation per command of the key's permissions, all scoped to
+		// the bucket, issued by the tenant to the access key.
 		dels, err := deps.delegations.ListByAudience(ctx, akID)
 		require.NoError(t, err)
-		require.Len(t, dels.Results, 5)
+		require.Len(t, dels.Results, 7)
 		cmds := map[string]bool{}
 		for _, d := range dels.Results {
 			cmds[d.Command().String()] = true
@@ -173,6 +172,8 @@ func TestCreateAccessKeyHandler(t *testing.T) {
 			"/index/add":        true,
 			"/blob/abort":       true,
 			"/blob/remove":      true,
+			"/stripe/add":       true,
+			"/stripe/remove":    true,
 		}, cmds)
 	})
 

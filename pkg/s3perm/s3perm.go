@@ -5,9 +5,12 @@
 package s3perm
 
 import (
+	"slices"
+
 	"github.com/fil-forge/libforge/commands/blob"
 	"github.com/fil-forge/libforge/commands/content"
 	"github.com/fil-forge/libforge/commands/index"
+	"github.com/fil-forge/libforge/commands/stripe"
 	"github.com/fil-forge/ucantone/ucan"
 )
 
@@ -16,7 +19,8 @@ import (
 var (
 	cmdsRetrieve = []ucan.Command{content.Retrieve.Command}
 	// Every operation that changes the catalog owes a ship: the blocks it
-	// writes are sealed into a CAR and sent with /blob/add, and its index
+	// writes are sealed into a CAR and sent with /blob/add (or /stripe/add,
+	// for a gateway that stores erasure-coded stripes), and its index
 	// published with /index/add. That the ship happens later, off the request,
 	// does not make it someone else's: an operation is authorized for what it
 	// causes, not only for what it does before it returns. cmdsCatalogWrite is
@@ -25,42 +29,43 @@ var (
 	// /content/retrieve rides along because the write reads first, and a
 	// manifest or state block the gateway no longer holds locally comes back
 	// over the network.
-	cmdsCatalogWrite = []ucan.Command{blob.Add.Command, index.Add.Command, content.Retrieve.Command}
+	cmdsCatalogWrite = []ucan.Command{blob.Add.Command, stripe.Add.Command, index.Add.Command, content.Retrieve.Command}
+	// A body is stored as blobs or as erasure-coded stripes, so whatever may
+	// release one holds /blob/remove and /stripe/remove together.
+	cmdsRelease = []ucan.Command{blob.Remove.Command, stripe.Remove.Command}
 	// An add may not complete: /blob/abort abandons a blob that was allocated and
 	// uploaded but never accepted, so it belongs to the write path.
 	// An add may also supersede: a put (or multipart complete) to a key that
-	// already exists must release the replaced body's blobs with /blob/remove.
+	// already exists must release the replaced body.
 	// Without the grant those releases go out proofless and are rejected, and
-	// the superseded blobs' registrations leak in the space — invisible to the
+	// the superseded body's registrations leak in the space — invisible to the
 	// S3 client (removal is best-effort), but the space can never be emptied
 	// and keeps the tenant's bytes registered with no way to release them.
 	// The object count moves with neither: the gateway counts its own
 	// objects and reports them itself, so no write registers a version with
 	// the upload service.
-	cmdsAdd = append([]ucan.Command{blob.Abort.Command, blob.Remove.Command},
-		cmdsCatalogWrite...)
-	// A delete releases the blobs of the version it removes, and changes the
+	cmdsAdd = slices.Concat([]ucan.Command{blob.Abort.Command}, cmdsRelease, cmdsCatalogWrite)
+	// A delete releases the body of the version it removes, and changes the
 	// catalog, whether it names a version or writes a delete marker.
-	cmdsDeleteObject = append([]ucan.Command{blob.Remove.Command},
-		cmdsCatalogWrite...)
+	cmdsDeleteObject        = slices.Concat(cmdsRelease, cmdsCatalogWrite)
 	cmdsDeleteObjectVersion = cmdsDeleteObject
 	// Setting retention or a legal hold rewrites one version's lock state and
-	// nothing else: no bytes stored, no version minted or retired, no blob
+	// nothing else: no bytes stored, no version minted or retired, no body
 	// released. The catalog write is the whole of it.
 	cmdsLockState = cmdsCatalogWrite
 	// Writing or removing an object's tags rewrites that version's tag set
 	// and nothing else, so like the lock state it is a catalog write alone.
 	cmdsTagState = cmdsCatalogWrite
 	// Stopping a multipart upload discards the parts uploaded so far: those still
-	// parked are abandoned with /blob/abort, those already accepted released with
-	// /blob/remove. Without the grant Ingot can release them only with authority
-	// left over from some earlier write.
-	cmdsAbort = []ucan.Command{blob.Abort.Command, blob.Remove.Command}
-	// Deleting a bucket unwinds every blob its space still holds — in-flight
+	// parked are abandoned with /blob/abort, those already accepted released.
+	// Without the grant Ingot can release them only with authority left over
+	// from some earlier write.
+	cmdsAbort = slices.Concat([]ucan.Command{blob.Abort.Command}, cmdsRelease)
+	// Deleting a bucket unwinds everything its space still holds — in-flight
 	// multipart parts, deleted objects' bodies whose deferred release has not
 	// run, and shipped catalog segments — so it needs what an abort needs, and
 	// a bucket that saw no write has no captured authority to fall back on.
-	cmdsDeleteBucket = []ucan.Command{blob.Abort.Command, blob.Remove.Command}
+	cmdsDeleteBucket = cmdsAbort
 )
 
 // permissionCommands maps each supported S3 permission to the Forge commands
