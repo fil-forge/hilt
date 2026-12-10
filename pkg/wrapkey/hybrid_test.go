@@ -147,7 +147,7 @@ func TestHybridCustodyRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HybridPublicFromRaw: %v", err)
 	}
-	kdf, aead := hpke.HKDFSHA384(), hpke.AES256GCM()
+	kdf, aead := hpke.SHAKE256(), hpke.AES256GCM() // go-fee's HPKE-10-KE suite
 	msg := []byte("content-encryption key")
 	ct, err := hpke.Seal(pub.HPKE(), kdf, aead, []byte("info"), msg)
 	if err != nil {

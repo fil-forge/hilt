@@ -17,9 +17,9 @@ import (
 
 // The hybrid wrap key is an HPKE (RFC 9180) MLKEM1024-P384 key: ML-KEM-1024
 // combined with ECDH over P-384, from Go's crypto/hpke. It is the wrap key every
-// new tenant gets. go-fee wraps a content-encryption key to it with HPKE (KEM
-// 0x0051, HKDF-SHA384, AES-256-GCM), and the recipient header names it by
-// [HybridPublicKey.KID].
+// new tenant gets. go-fee wraps a content-encryption key to it with HPKE suite
+// HPKE-10-KE of draft-ietf-cose-hpke-pq-pqt (KEM 0x0051, SHAKE256,
+// AES-256-GCM), and the recipient header names it by [HybridPublicKey.KID].
 //
 // No multicodec is registered for the hybrid, so both encodings use codes from
 // the private-use range (0x300000-0x3FFFFF). Ingot reads the public code and
