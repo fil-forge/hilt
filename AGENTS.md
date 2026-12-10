@@ -31,8 +31,12 @@ them. It exposes two APIs and talks to three external services:
   authority: Ingot's own counts of the bytes it sent from each bucket in each
   hour, which the tenant and bucket metrics endpoints serve as their egress
   series, and of the objects each bucket has gained and lost over its life as
-  of each hour, which they serve as the storage series' object count
-  (`pkg/store/usage`). Every count is a total that only grows and Hilt keeps
+  of each hour, which they serve as the storage series' object count, and
+  of the bytes each bucket has stored and removed, the sizes S3 lists for
+  its versions and parts, which they serve as its bytes used
+  (`pkg/store/usage`). Until a bucket's gateway first reports its stored
+  bytes, bytes used is the upload service's reading, which lists no pieces
+  of a coded body. Every count is a total that only grows and Hilt keeps
   the largest reported, so a report is safe to repeat or to deliver late. A
   bucket holds the objects it has gained less those it has lost, read from
   the latest hour reported; the upload service's count of uploads is not

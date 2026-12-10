@@ -2,11 +2,12 @@
 // the storage, ingress and egress series a tenant or one of its buckets accrued
 // over a range of time.
 //
-// The bytes stored and ingested come from the upload service (Sprue), which
-// holds them per space. A bucket is a space, so a bucket's series is one call; a
-// tenant's is the sum of its buckets'. Egress and object counts come from the
-// counts the gateways report, which this service stores itself (see
-// pkg/store/usage). It returns the known errors in errors.go so handlers can map
+// The bytes ingested come from the upload service (Sprue), which holds them
+// per space. A bucket is a space, so a bucket's series is one call; a
+// tenant's is the sum of its buckets'. Egress, object counts and bytes stored
+// come from the counts the gateways report, which this service stores itself
+// (see pkg/store/usage); before a bucket's gateway first reports its bytes
+// stored, they are the upload service's. It returns the known errors in errors.go so handlers can map
 // them to HTTP responses; unexpected failures are returned wrapped for the
 // handler to log.
 package metrics
@@ -57,7 +58,9 @@ type UsageSampler interface {
 type Sample struct {
 	// End is the instant the bucket closes.
 	End time.Time
-	// BytesStored is the bytes held as of End.
+	// BytesStored is the bytes held as of End: the sizes of the objects and
+	// parts the gateway last reported for an hour starting before End, or the
+	// upload service's reading when it had reported none.
 	BytesStored uint64
 	// BytesIngested is the bytes written during the bucket.
 	BytesIngested uint64
@@ -384,8 +387,9 @@ func egressSeries(hours []usagestore.HourlyEgress, from, end time.Time, window t
 // own proofs are the static set loaded from configuration and hold nothing about
 // a bucket, so the store has to be named per call.
 //
-// The upload service gives the grid and the bytes. The objects are laid onto
-// that grid from the gateway's reports. The upload service counts uploads
+// The upload service gives the grid and the bytes. The objects, and the
+// bytes stored once the gateway reports them, are laid onto that grid from
+// the gateway's reports. The upload service counts uploads
 // too, which the gateway does not register its objects as, so that count is
 // not read.
 func (s *Service) sample(ctx context.Context, issuer ucan.Issuer, space did.DID, from, to time.Time, window time.Duration) ([]Sample, error) {
@@ -410,7 +414,27 @@ func (s *Service) sample(ctx context.Context, issuer ucan.Issuer, space did.DID,
 		return nil, fmt.Errorf("reading bucket objects: %w", err)
 	}
 	holdObjects(samples, hours)
+	stored, err := s.usage.BucketStored(ctx, space, from, samples[len(samples)-1].End)
+	if err != nil {
+		return nil, fmt.Errorf("reading bucket stored bytes: %w", err)
+	}
+	holdStored(samples, stored)
 	return samples, nil
+}
+
+// holdStored sets each sample's bytes stored from hourly totals, both
+// ascending, as holdObjects does, leaving the upload service's reading in a
+// sample with no hour starting before its end.
+func holdStored(samples []Sample, hours []usagestore.HourlyStored) {
+	next := 0
+	for i := range samples {
+		for next < len(hours) && hours[next].Hour.Before(samples[i].End) {
+			next++
+		}
+		if next > 0 {
+			samples[i].BytesStored = hours[next-1].Held()
+		}
+	}
 }
 
 // holdObjects sets each sample's object count from hourly totals, both
