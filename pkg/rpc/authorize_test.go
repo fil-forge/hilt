@@ -429,7 +429,7 @@ func TestAuthorizeRequest(t *testing.T) {
 		_, blocks, err := call(t, az, providerID, signedArgs(t, akSigner, "PUT", lock, region))
 		require.NoError(t, err)
 		var cmds []string
-		for _, d := range blocks {
+		for _, d := range issuedBy(blocks, akDID) {
 			cmds = append(cmds, d.Command().String())
 		}
 		require.ElementsMatch(t, []string{"/blob/add", "/index/add", "/content/retrieve"}, cmds)
@@ -455,6 +455,9 @@ func TestAuthorizeRequest(t *testing.T) {
 
 		var cmds []string
 		for _, d := range issuedBy(blocks, tenantID) {
+			if d.Command() == blob.Add.Command {
+				continue // The ship delegation, which the next test covers.
+			}
 			cmds = append(cmds, d.Command().String())
 			require.Equal(t, providerID, d.Audience())
 			require.Equal(t, bucketID, d.Subject())
@@ -485,6 +488,41 @@ func TestAuthorizeRequest(t *testing.T) {
 		}
 	})
 
+	t.Run("a catalog write also delegates /blob/add from the tenant, expiring a second before the key's own", func(t *testing.T) {
+		// The key expires before midnight, so its delegations are capped to
+		// its expiry, and the tenant's /blob/add with them.
+		keyExpiry := time.Now().Add(time.Hour)
+		az, _ := setup(t, []string{"s3:PutObjectRetention"}, false, akSigner, expiringAt(keyExpiry))
+		args := signedArgs(t, akSigner, "PUT", "https://s3.fil.one/"+bucketName+"/object-key?retention", region)
+
+		ok, blocks, err := call(t, az, providerID, args)
+		require.NoError(t, err)
+
+		type addDelegation struct {
+			Issuer, Audience, Subject did.DID
+			Expiration                ucan.UnixTimestamp
+		}
+		var adds []addDelegation
+		for _, d := range blocks {
+			if d.Command() == blob.Add.Command {
+				adds = append(adds, addDelegation{d.Issuer(), d.Audience(), d.Subject(), *d.Expiration()})
+			}
+		}
+		keyExp := ucan.UnixTimestamp(keyExpiry.Unix())
+		require.ElementsMatch(t, []addDelegation{
+			{akDID, providerID, bucketID, keyExp},
+			{tenantID, providerID, bucketID, keyExp - 1},
+		}, adds)
+
+		roots := issuedBy(blocks, bucketID)
+		require.Len(t, roots, 1)
+		for _, d := range issuedBy(blocks, tenantID) {
+			if d.Command() == blob.Add.Command {
+				require.Equal(t, []cid.Cid{roots[0].Link(), d.Link()}, ok.Delegations.Entries[d.Link()])
+			}
+		}
+	})
+
 	t.Run("a read delegates no cleanup commands", func(t *testing.T) {
 		az, _ := setup(t, []string{"s3:GetObject"}, false, akSigner)
 		_, blocks, err := call(t, az, providerID, signedGetArgs(t, akSigner, bucketName, region, time.Now(), time.Hour))
@@ -493,7 +531,7 @@ func TestAuthorizeRequest(t *testing.T) {
 		require.Empty(t, issuedBy(blocks, bucketID))
 	})
 
-	t.Run("a bucket with no root delegation gets no cleanup delegations", func(t *testing.T) {
+	t.Run("a bucket with no root delegation gets no tenant delegations", func(t *testing.T) {
 		pool := htestutil.PostgresOrSkip(t)
 		az, _ := setup(t, []string{"s3:PutObject"}, false, akSigner)
 		args := signedArgs(t, akSigner, "PUT", "https://s3.fil.one/"+bucketName+"/object-key", region)
