@@ -456,8 +456,8 @@ func TestAuthorizeRequest(t *testing.T) {
 
 		var cmds []string
 		for _, d := range issuedBy(blocks, tenantID) {
-			if d.Command() == blob.Add.Command {
-				continue // The ship delegation, which the next test covers.
+			if d.Command() == blob.Add.Command || d.Command() == stripe.Add.Command {
+				continue // The ship delegations, which the next test covers.
 			}
 			cmds = append(cmds, d.Command().String())
 			require.Equal(t, providerID, d.Audience())
@@ -489,40 +489,44 @@ func TestAuthorizeRequest(t *testing.T) {
 		}
 	})
 
-	t.Run("a catalog write also delegates /blob/add from the tenant, expiring a second before the key's own", func(t *testing.T) {
-		// The key expires before midnight, so its delegations are capped to
-		// its expiry, and the tenant's /blob/add with them.
-		keyExpiry := time.Now().Add(time.Hour)
-		az, _ := setup(t, []string{"s3:PutObjectRetention"}, false, akSigner, expiringAt(keyExpiry))
-		args := signedArgs(t, akSigner, "PUT", "https://s3.fil.one/"+bucketName+"/object-key?retention", region)
+	// A gateway ships its catalog with /blob/add, or with /stripe/add when it
+	// stores erasure-coded stripes.
+	for _, shipCmd := range []ucan.Command{blob.Add.Command, stripe.Add.Command} {
+		t.Run("a catalog write also delegates "+shipCmd.String()+" from the tenant, expiring a second before the key's own", func(t *testing.T) {
+			// The key expires before midnight, so its delegations are capped to
+			// its expiry, and the tenant's ship delegation with them.
+			keyExpiry := time.Now().Add(time.Hour)
+			az, _ := setup(t, []string{"s3:PutObjectRetention"}, false, akSigner, expiringAt(keyExpiry))
+			args := signedArgs(t, akSigner, "PUT", "https://s3.fil.one/"+bucketName+"/object-key?retention", region)
 
-		ok, blocks, err := call(t, az, providerID, args)
-		require.NoError(t, err)
+			ok, blocks, err := call(t, az, providerID, args)
+			require.NoError(t, err)
 
-		type addDelegation struct {
-			Issuer, Audience, Subject did.DID
-			Expiration                ucan.UnixTimestamp
-		}
-		var adds []addDelegation
-		for _, d := range blocks {
-			if d.Command() == blob.Add.Command {
-				adds = append(adds, addDelegation{d.Issuer(), d.Audience(), d.Subject(), *d.Expiration()})
+			type shipDelegation struct {
+				Issuer, Audience, Subject did.DID
+				Expiration                ucan.UnixTimestamp
 			}
-		}
-		keyExp := ucan.UnixTimestamp(keyExpiry.Unix())
-		require.ElementsMatch(t, []addDelegation{
-			{akDID, providerID, bucketID, keyExp},
-			{tenantID, providerID, bucketID, keyExp - 1},
-		}, adds)
-
-		roots := issuedBy(blocks, bucketID)
-		require.Len(t, roots, 1)
-		for _, d := range issuedBy(blocks, tenantID) {
-			if d.Command() == blob.Add.Command {
-				require.Equal(t, []cid.Cid{roots[0].Link(), d.Link()}, ok.Delegations.Entries[d.Link()])
+			var ships []shipDelegation
+			for _, d := range blocks {
+				if d.Command() == shipCmd {
+					ships = append(ships, shipDelegation{d.Issuer(), d.Audience(), d.Subject(), *d.Expiration()})
+				}
 			}
-		}
-	})
+			keyExp := ucan.UnixTimestamp(keyExpiry.Unix())
+			require.ElementsMatch(t, []shipDelegation{
+				{akDID, providerID, bucketID, keyExp},
+				{tenantID, providerID, bucketID, keyExp - 1},
+			}, ships)
+
+			roots := issuedBy(blocks, bucketID)
+			require.Len(t, roots, 1)
+			for _, d := range issuedBy(blocks, tenantID) {
+				if d.Command() == shipCmd {
+					require.Equal(t, []cid.Cid{roots[0].Link(), d.Link()}, ok.Delegations.Entries[d.Link()])
+				}
+			}
+		})
+	}
 
 	t.Run("a read delegates no cleanup commands", func(t *testing.T) {
 		az, _ := setup(t, []string{"s3:GetObject"}, false, akSigner)

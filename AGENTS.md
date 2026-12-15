@@ -323,7 +323,7 @@ and `sprue` (the upload service; mirror its patterns where relevant).
   carries grants the change revokes, and the gateway does not keep it.
   **Tenant statuses**: `active` is read and write. `disabled` refuses every
   request (`ErrTenantDisabled`), though the gateway keeps the tenant's
-  `/blob/add` it was issued for shipping catalogs, below, until it expires,
+  `/blob/add` and `/stripe/add` it was issued for shipping catalogs, below, until it expires,
   up to about 28 hours later. `write-locked` is read-only: once the
   operation is classified, with the permissions its headers and body add, a
   request needing a permission `s3perm.KeptWhenWriteLocked` does not keep is
@@ -368,8 +368,8 @@ and `sprue` (the upload service; mirror its patterns where relevant).
   the clock skew, when the gateway stops reusing the response, keyed to the
   chain through the
   bucket's root, which rides back with them, so cleanup the gateway schedules
-  outlives the key. A permission whose commands include `/blob/add` also
-  gets the tenant's `/blob/add`, expiring a second before the key's own
+  outlives the key. A permission whose commands include `/blob/add` or
+  `/stripe/add` also gets the tenant's, expiring a second before the key's own
   delegations, so that a status change, a policy write or the key's
   deletion, which revoke the key's grants, does not strand the catalog a
   write changed; the second keeps the key's chain first while it stands. The gateway

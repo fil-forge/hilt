@@ -59,7 +59,7 @@ func NewAuthorizeRequestHandler(
 // credential for either kind of key. The cleanup commands among them are also
 // issued by the tenant, lasting CleanupLifetime past the request delegations'
 // day, with the bucket's root delegation
-// (see issueTenantDelegations), and so is the catalog ship's /blob/add, until
+// (see issueTenantDelegations), and so are the catalog ship's /blob/add and /stripe/add, until
 // a second before the key's own delegations expire. The reply also carries the access key's
 // grants over each bucket the request acts on, with the buckets' roots, which
 // Authorize reads in the snapshot the decision is read in. It returns the result and the
@@ -157,7 +157,7 @@ func AuthorizeRequest(
 		proofSet[link] = chain
 	}
 	if bucketID != nil {
-		// The tenant's /blob/add expires a second before the key's, so the
+		// The tenant's ship delegations expire a second before the key's, so the
 		// gateway, which takes the longest-lived chain first, signs with the
 		// key's while it stands and with the tenant's only once it is revoked.
 		tenantIssued, root, err := issueTenantDelegations(ctx, authorizer, delegations, authz.Tenant.ID, issuer, *bucketID, perm, exp-1)
@@ -176,7 +176,7 @@ func AuthorizeRequest(
 			if !grants.Has(root) {
 				issued = append(issued, root)
 			}
-		case hasCleanupCommands(perm) || permissionShips(perm):
+		case hasCleanupCommands(perm) || len(permissionShipCommands(perm)) > 0:
 			logger.Warn("no root delegation for the bucket; issuing no tenant delegations", zap.Stringer("bucket", bucketID))
 		}
 	}
@@ -227,18 +227,24 @@ func permissionCleanupCommands(perm string) []ucan.Command {
 
 func hasCleanupCommands(perm string) bool { return len(permissionCleanupCommands(perm)) > 0 }
 
-// permissionShips reports whether the permission's commands include
-// /blob/add, which the gateway also ships the bucket's catalog with after the
-// request.
-func permissionShips(perm string) bool {
-	return slices.Contains(s3perm.CommandsFor(perm), blob.Add.Command)
+// permissionShipCommands returns the permission's commands a gateway also
+// ships the bucket's catalog with after the request: /blob/add, or
+// /stripe/add for a gateway that stores erasure-coded stripes.
+func permissionShipCommands(perm string) []ucan.Command {
+	var cmds []ucan.Command
+	for _, c := range s3perm.CommandsFor(perm) {
+		if c == blob.Add.Command || c == stripe.Add.Command {
+			cmds = append(cmds, c)
+		}
+	}
+	return cmds
 }
 
 // issueTenantDelegations issues, for each cleanup command the permission's
 // commands include, a delegation from the tenant to audience over the bucket
 // that lasts CleanupLifetime past the next UTC midnight plus the max clock
-// skew, and, when they include /blob/add, a /blob/add delegation from the
-// tenant expiring at shipExp, a second before the access key's own
+// skew, and, for each ship command they include (/blob/add, /stripe/add), a
+// delegation of it from the tenant expiring at shipExp, a second before the access key's own
 // delegations. It
 // returns them with the bucket's root delegation, which their chains go
 // through. It issues nothing, and returns no root, when the permission has
@@ -259,8 +265,8 @@ func permissionShips(perm string) bool {
 // only on a chain the access key issued.
 func issueTenantDelegations(ctx context.Context, authorizer *auth.Authorizer, delegations delegationstore.Store, tenantID, audience, bucketID did.DID, perm string, shipExp ucan.UnixTimestamp) ([]ucan.Delegation, ucan.Delegation, error) {
 	cmds := permissionCleanupCommands(perm)
-	ships := permissionShips(perm)
-	if len(cmds) == 0 && !ships {
+	ships := permissionShipCommands(perm)
+	if len(cmds) == 0 && len(ships) == 0 {
 		return nil, nil, nil
 	}
 	chain, _, err := delegations.ProofChain(ctx, tenantID, blob.Add.Command, bucketID)
@@ -282,7 +288,7 @@ func issueTenantDelegations(ctx context.Context, authorizer *auth.Authorizer, de
 	// midnight gives cleanup scheduled at any point in the day its full
 	// CleanupLifetime.
 	exp := ucan.UnixTimestamp(nextUTCMidnight(time.Now()).Add(sigv4.MaxClockSkew).Add(CleanupLifetime).Unix())
-	out := make([]ucan.Delegation, 0, len(cmds)+1)
+	out := make([]ucan.Delegation, 0, len(cmds)+len(ships))
 	for _, cmd := range cmds {
 		d, err := delegation.Delegate(tenant, audience, bucketID, cmd, delegation.WithExpiration(exp))
 		if err != nil {
@@ -290,10 +296,10 @@ func issueTenantDelegations(ctx context.Context, authorizer *auth.Authorizer, de
 		}
 		out = append(out, d)
 	}
-	if ships {
-		d, err := delegation.Delegate(tenant, audience, bucketID, blob.Add.Command, delegation.WithExpiration(shipExp))
+	for _, cmd := range ships {
+		d, err := delegation.Delegate(tenant, audience, bucketID, cmd, delegation.WithExpiration(shipExp))
 		if err != nil {
-			return nil, nil, fmt.Errorf("delegating %s: %w", blob.Add.Command, err)
+			return nil, nil, fmt.Errorf("delegating %s: %w", cmd, err)
 		}
 		out = append(out, d)
 	}
