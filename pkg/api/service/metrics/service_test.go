@@ -353,13 +353,13 @@ func TestObjectCountIsZeroWithoutAReport(t *testing.T) {
 	require.Zero(t, samples[0].ObjectCount)
 }
 
-// reportStored stores what a gateway would report of a bucket's bytes as of
+// reportStorage stores what a gateway would report of a bucket's bytes as of
 // an hour: how many it has ever stored and removed.
-func reportStored(t *testing.T, seen *sampled, bucket did.DID, hour time.Time, added, removed uint64) {
+func reportStorage(t *testing.T, seen *sampled, bucket did.DID, hour time.Time, added, removed uint64) {
 	t.Helper()
 	owner, err := seen.buckets.Owner(t.Context(), bucket)
 	require.NoError(t, err)
-	require.NoError(t, seen.usage.SetStored(t.Context(), owner.Provider, []usagestore.StoredCount{
+	require.NoError(t, seen.usage.SetStorage(t.Context(), owner.Provider, []usagestore.StorageCount{
 		{Bucket: bucket, Tenant: owner.Tenant, Hour: hour, Added: added, Removed: removed},
 	}))
 }
@@ -380,10 +380,10 @@ func TestBytesStoredComeFromTheGatewaysReportsOnceItSendsThem(t *testing.T) {
 	seen.series[bucketA] = items
 
 	// The gateway first reports stored bytes in the hour from 10:00.
-	reportStored(t, seen, bucketA, hour(10), 5000, 1000)
+	reportStorage(t, seen, bucketA, hour(10), 5000, 1000)
 	// More recorded removed than stored reads as an empty bucket.
-	reportStored(t, seen, bucketA, hour(11), 5000, 6000)
-	reportStored(t, seen, bucketA, hour(12), 9000, 6000)
+	reportStorage(t, seen, bucketA, hour(11), 5000, 6000)
+	reportStorage(t, seen, bucketA, hour(12), 9000, 6000)
 
 	samples, err := svc.Bucket(t.Context(), "tenant-1", "bucket-a", from, now, time.Hour)
 	require.NoError(t, err)

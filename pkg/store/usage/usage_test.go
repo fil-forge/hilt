@@ -356,18 +356,18 @@ func TestUsageStore(t *testing.T) {
 
 	t.Run("an hour keeps the largest of each stored bytes total reported for it", func(t *testing.T) {
 		provider, tenantID, bucket := f.seedProvider(t), f.seedTenant(t), testutil.RandomDID(t)
-		require.NoError(t, s.SetStored(t.Context(), provider, []usage.StoredCount{
+		require.NoError(t, s.SetStorage(t.Context(), provider, []usage.StorageCount{
 			{Bucket: bucket, Tenant: tenantID, Hour: h0, Added: 5 << 20, Removed: 1 << 20},
 		}))
 		// An older report arriving late keeps the total that did not grow,
 		// while a total that grew takes the old one's place.
-		require.NoError(t, s.SetStored(t.Context(), provider, []usage.StoredCount{
+		require.NoError(t, s.SetStorage(t.Context(), provider, []usage.StorageCount{
 			{Bucket: bucket, Tenant: tenantID, Hour: h0, Added: 4 << 20, Removed: 2 << 20},
 			{Bucket: bucket, Tenant: tenantID, Hour: h1, Added: 6 << 20, Removed: 2 << 20},
 		}))
-		got, err := s.BucketStored(t.Context(), bucket, h1, h2)
+		got, err := s.BucketStorage(t.Context(), bucket, h1, h2)
 		require.NoError(t, err)
-		require.Equal(t, []usage.HourlyStored{
+		require.Equal(t, []usage.HourlyStorage{
 			{Hour: h0, Added: 5 << 20, Removed: 2 << 20},
 			{Hour: h1, Added: 6 << 20, Removed: 2 << 20},
 		}, got, "the latest hour before the range opens it")
@@ -376,8 +376,8 @@ func TestUsageStore(t *testing.T) {
 
 	t.Run("refuses stored bytes it cannot store, and stores none of them", func(t *testing.T) {
 		provider, tenantID, bucket := f.seedProvider(t), f.seedTenant(t), testutil.RandomDID(t)
-		good := usage.StoredCount{Bucket: bucket, Tenant: tenantID, Hour: h0, Added: 10}
-		for name, bad := range map[string]usage.StoredCount{
+		good := usage.StorageCount{Bucket: bucket, Tenant: tenantID, Hour: h0, Added: 10}
+		for name, bad := range map[string]usage.StorageCount{
 			"no bucket":         {Tenant: tenantID, Hour: h1, Added: 1},
 			"no tenant":         {Bucket: bucket, Hour: h1, Added: 1},
 			"part of an hour":   {Bucket: bucket, Tenant: tenantID, Hour: h1.Add(time.Second), Added: 1},
@@ -385,12 +385,12 @@ func TestUsageStore(t *testing.T) {
 			"removed too large": {Bucket: bucket, Tenant: tenantID, Hour: h1, Removed: usage.MaxBytes + 1},
 			"named twice":       good,
 		} {
-			err := s.SetStored(t.Context(), provider, []usage.StoredCount{good, bad})
+			err := s.SetStorage(t.Context(), provider, []usage.StorageCount{good, bad})
 			require.ErrorIs(t, err, store.ErrInvalidArgument, name)
 		}
-		require.ErrorIs(t, s.SetStored(t.Context(), did.Undef, []usage.StoredCount{good}), store.ErrInvalidArgument)
+		require.ErrorIs(t, s.SetStorage(t.Context(), did.Undef, []usage.StorageCount{good}), store.ErrInvalidArgument)
 
-		got, err := s.BucketStored(t.Context(), bucket, h0, h2)
+		got, err := s.BucketStorage(t.Context(), bucket, h0, h2)
 		require.NoError(t, err)
 		require.Empty(t, got)
 	})
@@ -398,13 +398,13 @@ func TestUsageStore(t *testing.T) {
 	t.Run("stored bytes are kept apart from object counts and go with their tenant", func(t *testing.T) {
 		provider, tenantID, bucket := f.seedProvider(t), f.seedTenant(t), testutil.RandomDID(t)
 		require.NoError(t, s.SetObjects(t.Context(), provider, []usage.ObjectCount{{Bucket: bucket, Tenant: tenantID, Hour: h0, Added: 3}}))
-		require.NoError(t, s.SetStored(t.Context(), provider, []usage.StoredCount{{Bucket: bucket, Tenant: tenantID, Hour: h0, Added: 700}}))
+		require.NoError(t, s.SetStorage(t.Context(), provider, []usage.StorageCount{{Bucket: bucket, Tenant: tenantID, Hour: h0, Added: 700}}))
 		objects, err := s.BucketObjects(t.Context(), bucket, h0, h1)
 		require.NoError(t, err)
 		require.Equal(t, []usage.HourlyObjects{{Hour: h0, Added: 3}}, objects)
 
 		f.dropTenant(t, tenantID)
-		got, err := s.BucketStored(t.Context(), bucket, h0, h1)
+		got, err := s.BucketStorage(t.Context(), bucket, h0, h1)
 		require.NoError(t, err)
 		require.Empty(t, got)
 	})

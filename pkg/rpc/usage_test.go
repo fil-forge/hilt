@@ -350,9 +350,9 @@ func TestReportUsageLimitsEgressAndObjectCountsTogether(t *testing.T) {
 	require.Empty(t, ok.Warnings)
 }
 
-func (f *usageFixture) storedBytes(t *testing.T, bucket did.DID) []usagestore.HourlyStored {
+func (f *usageFixture) storageOf(t *testing.T, bucket did.DID) []usagestore.HourlyStorage {
 	t.Helper()
-	got, err := f.counts.BucketStored(t.Context(), bucket, usageHour0, usageHour1.Add(time.Hour))
+	got, err := f.counts.BucketStorage(t.Context(), bucket, usageHour0, usageHour1.Add(time.Hour))
 	require.NoError(t, err)
 	return got
 }
@@ -374,9 +374,9 @@ func TestReportUsageStoresStoredBytes(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, []usage.Warning{{Name: usage.UnknownBucketWarningName, Message: ok.Warnings[0].Message, Space: unknown}}, ok.Warnings)
-	require.Equal(t, []usagestore.HourlyStored{{Hour: usageHour0, Added: 6 << 20, Removed: 1 << 20}}, f.storedBytes(t, f.bucket))
+	require.Equal(t, []usagestore.HourlyStorage{{Hour: usageHour0, Added: 6 << 20, Removed: 1 << 20}}, f.storageOf(t, f.bucket))
 	require.Equal(t, []usagestore.HourlyObjects{{Hour: usageHour0, Added: 1}}, f.storedObjects(t, f.bucket))
-	require.Empty(t, f.storedBytes(t, unknown))
+	require.Empty(t, f.storageOf(t, unknown))
 }
 
 func TestReportUsageRefusesStoredBytesThatAreNotWellFormed(t *testing.T) {
@@ -397,7 +397,7 @@ func TestReportUsageRefusesStoredBytesThatAreNotWellFormed(t *testing.T) {
 		require.Nil(t, ok, name)
 		// None of a refused report is stored, its object counts included.
 		require.Empty(t, f.storedObjects(t, f.bucket), name)
-		require.Empty(t, f.storedBytes(t, f.bucket), name)
+		require.Empty(t, f.storageOf(t, f.bucket), name)
 	}
 }
 

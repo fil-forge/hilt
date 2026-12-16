@@ -128,15 +128,15 @@ func (s *Store) SetObjects(ctx context.Context, provider did.DID, counts []usage
 	return nil
 }
 
-func (s *Store) SetStored(ctx context.Context, provider did.DID, counts []usage.StoredCount) error {
-	if err := usage.ValidateStored(provider, counts); err != nil {
+func (s *Store) SetStorage(ctx context.Context, provider did.DID, counts []usage.StorageCount) error {
+	if err := usage.ValidateStorage(provider, counts); err != nil {
 		return err
 	}
 	rows := make([]totals, len(counts))
 	for i, c := range counts {
 		rows[i] = totals{c.Bucket, c.Tenant, c.Hour, c.Added, c.Removed}
 	}
-	if err := s.setTotals(ctx, "stored_usage", provider, rows); err != nil {
+	if err := s.setTotals(ctx, "storage_usage", provider, rows); err != nil {
 		return fmt.Errorf("storing stored bytes: %w", err)
 	}
 	return nil
@@ -154,14 +154,14 @@ func (s *Store) BucketObjects(ctx context.Context, bucket did.DID, from, to time
 	return out, nil
 }
 
-func (s *Store) BucketStored(ctx context.Context, bucket did.DID, from, to time.Time) ([]usage.HourlyStored, error) {
-	rows, err := s.bucketTotals(ctx, "stored_usage", bucket, from, to)
+func (s *Store) BucketStorage(ctx context.Context, bucket did.DID, from, to time.Time) ([]usage.HourlyStorage, error) {
+	rows, err := s.bucketTotals(ctx, "storage_usage", bucket, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("reading bucket stored bytes: %w", err)
 	}
-	out := make([]usage.HourlyStored, len(rows))
+	out := make([]usage.HourlyStorage, len(rows))
 	for i, r := range rows {
-		out[i] = usage.HourlyStored{Hour: r.hour, Added: r.added, Removed: r.removed}
+		out[i] = usage.HourlyStorage{Hour: r.hour, Added: r.added, Removed: r.removed}
 	}
 	return out, nil
 }
@@ -174,7 +174,7 @@ type totals struct {
 	added, removed uint64
 }
 
-// setTotals stores validated totals in table, object_usage or stored_usage,
+// setTotals stores validated totals in table, object_usage or storage_usage,
 // which share their shape.
 func (s *Store) setTotals(ctx context.Context, table string, provider did.DID, counts []totals) error {
 	if len(counts) == 0 {

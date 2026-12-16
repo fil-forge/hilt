@@ -119,13 +119,13 @@ func ReportUsage(ctx context.Context, log *zap.Logger, buckets BucketOwners, cou
 	if err := usagestore.ValidateObjectCounts(allObjects); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUsageReport, err)
 	}
-	allStored := make([]usagestore.StoredCount, 0, total)
+	allStorage := make([]usagestore.StorageCount, 0, total)
 	for _, space := range args.Storage {
 		for _, h := range space.Hours {
-			allStored = append(allStored, usagestore.StoredCount{Bucket: space.Space, Hour: time.Unix(h.Hour, 0).UTC(), Added: h.Added, Removed: h.Removed})
+			allStorage = append(allStorage, usagestore.StorageCount{Bucket: space.Space, Hour: time.Unix(h.Hour, 0).UTC(), Added: h.Added, Removed: h.Removed})
 		}
 	}
-	if err := usagestore.ValidateStoredCounts(allStored); err != nil {
+	if err := usagestore.ValidateStorageCounts(allStorage); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUsageReport, err)
 	}
 
@@ -193,8 +193,8 @@ func ReportUsage(ctx context.Context, log *zap.Logger, buckets BucketOwners, cou
 			objects = append(objects, c)
 		}
 	}
-	stored := make([]usagestore.StoredCount, 0, len(allStored))
-	for _, c := range allStored {
+	stored := make([]usagestore.StorageCount, 0, len(allStorage))
+	for _, c := range allStorage {
 		tenant, ok, err := tenantOf(c.Bucket)
 		if err != nil {
 			return nil, err
@@ -217,7 +217,7 @@ func ReportUsage(ctx context.Context, log *zap.Logger, buckets BucketOwners, cou
 		}
 		return nil, fmt.Errorf("storing object counts: %w", err)
 	}
-	if err := counts.SetStored(ctx, provider, stored); err != nil {
+	if err := counts.SetStorage(ctx, provider, stored); err != nil {
 		if errors.Is(err, store.ErrInvalidArgument) {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidUsageReport, err)
 		}

@@ -98,9 +98,9 @@ func (h HourlyObjects) Held() uint64 {
 	return h.Added - h.Removed
 }
 
-// StoredCount is the bytes one bucket has stored and removed over its life,
+// StorageCount is the bytes one bucket has stored and removed over its life,
 // as of one hour.
-type StoredCount struct {
+type StorageCount struct {
 	// Bucket the bytes are in.
 	Bucket did.DID
 	// Tenant the bucket belongs to, or belonged to if it has been deleted.
@@ -115,8 +115,8 @@ type StoredCount struct {
 	Removed uint64
 }
 
-// HourlyStored is the bytes a bucket had stored and removed as of one hour.
-type HourlyStored struct {
+// HourlyStorage is the bytes a bucket had stored and removed as of one hour.
+type HourlyStorage struct {
 	// Hour is the start of the hour, in UTC.
 	Hour time.Time
 	// Added is the bytes the bucket had ever stored.
@@ -127,7 +127,7 @@ type HourlyStored struct {
 
 // Held returns the bytes the bucket held: those stored less those removed,
 // and none when more are recorded removed than stored.
-func (h HourlyStored) Held() uint64 {
+func (h HourlyStorage) Held() uint64 {
 	if h.Removed >= h.Added {
 		return 0
 	}
@@ -164,12 +164,12 @@ type Store interface {
 	// bucket did not change is absent, and the bucket held then what the
 	// hour before it says.
 	BucketObjects(ctx context.Context, bucket did.DID, from, to time.Time) ([]HourlyObjects, error)
-	// SetStored stores the stored bytes a provider reported, as SetObjects
+	// SetStorage stores the stored bytes a provider reported, as SetObjects
 	// stores object counts, a total exceeding [MaxBytes] being refused.
-	SetStored(ctx context.Context, provider did.DID, counts []StoredCount) error
-	// BucketStored returns what is needed to say how many bytes a bucket
+	SetStorage(ctx context.Context, provider did.DID, counts []StorageCount) error
+	// BucketStorage returns what is needed to say how many bytes a bucket
 	// held at any instant in (from, to], as BucketObjects does for objects.
-	BucketStored(ctx context.Context, bucket did.DID, from, to time.Time) ([]HourlyStored, error)
+	BucketStorage(ctx context.Context, bucket did.DID, from, to time.Time) ([]HourlyStorage, error)
 }
 
 // Validate checks the counts of one report as [Store.SetEgress] states. The
@@ -256,23 +256,23 @@ func ValidateObjectCounts(counts []ObjectCount) error {
 	return nil
 }
 
-// ValidateStored checks the stored bytes of one report as [Store.SetStored]
+// ValidateStorage checks the stored bytes of one report as [Store.SetStorage]
 // states.
-func ValidateStored(provider did.DID, counts []StoredCount) error {
+func ValidateStorage(provider did.DID, counts []StorageCount) error {
 	if provider == did.Undef {
-		return invalidStored("provider is required")
+		return invalidStorage("provider is required")
 	}
 	for _, c := range counts {
 		if c.Tenant == did.Undef {
-			return invalidStored("tenant is required")
+			return invalidStorage("tenant is required")
 		}
 	}
-	return ValidateStoredCounts(counts)
+	return ValidateStorageCounts(counts)
 }
 
-// ValidateStoredCounts checks what a report says of each bucket and hour,
+// ValidateStorageCounts checks what a report says of each bucket and hour,
 // whoever the buckets belong to, as [ValidateCounts] does for egress.
-func ValidateStoredCounts(counts []StoredCount) error {
+func ValidateStorageCounts(counts []StorageCount) error {
 	type key struct {
 		bucket did.DID
 		hour   int64
@@ -281,15 +281,15 @@ func ValidateStoredCounts(counts []StoredCount) error {
 	for _, c := range counts {
 		switch {
 		case c.Bucket == did.Undef:
-			return invalidStored("bucket is required")
+			return invalidStorage("bucket is required")
 		case !c.Hour.Equal(c.Hour.Truncate(time.Hour)):
-			return invalidStored("hour must be a whole hour")
+			return invalidStorage("hour must be a whole hour")
 		case c.Added > MaxBytes || c.Removed > MaxBytes:
-			return invalidStored("count is too large")
+			return invalidStorage("count is too large")
 		}
 		k := key{c.Bucket, c.Hour.Unix()}
 		if _, ok := seen[k]; ok {
-			return invalidStored("a bucket and hour may appear once")
+			return invalidStorage("a bucket and hour may appear once")
 		}
 		seen[k] = struct{}{}
 	}

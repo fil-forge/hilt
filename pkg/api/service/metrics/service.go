@@ -414,18 +414,18 @@ func (s *Service) sample(ctx context.Context, issuer ucan.Issuer, space did.DID,
 		return nil, fmt.Errorf("reading bucket objects: %w", err)
 	}
 	holdObjects(samples, hours)
-	stored, err := s.usage.BucketStored(ctx, space, from, samples[len(samples)-1].End)
+	stored, err := s.usage.BucketStorage(ctx, space, from, samples[len(samples)-1].End)
 	if err != nil {
 		return nil, fmt.Errorf("reading bucket stored bytes: %w", err)
 	}
-	holdStored(samples, stored)
+	holdStorage(samples, stored)
 	return samples, nil
 }
 
-// holdStored sets each sample's bytes stored from hourly totals, both
+// holdStorage sets each sample's bytes stored from hourly totals, both
 // ascending, as holdObjects does, leaving the upload service's reading in a
 // sample with no hour starting before its end.
-func holdStored(samples []Sample, hours []usagestore.HourlyStored) {
+func holdStorage(samples []Sample, hours []usagestore.HourlyStorage) {
 	next := 0
 	for i := range samples {
 		for next < len(hours) && hours[next].Hour.Before(samples[i].End) {
