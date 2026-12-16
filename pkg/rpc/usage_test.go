@@ -224,9 +224,9 @@ func (f *usageFixture) reportAll(t *testing.T, args *usage.ReportArguments) (*us
 	return rpc.ReportUsage(t.Context(), zap.NewNop(), f.buckets, f.counts, f.provider, args)
 }
 
-func (f *usageFixture) holdings(t *testing.T, bucket did.DID) []usagestore.HourlyHoldings {
+func (f *usageFixture) totalsOf(t *testing.T, bucket did.DID) []usagestore.HourlyTotals {
 	t.Helper()
-	got, err := f.counts.BucketHoldings(t.Context(), bucket, usageHour0, usageHour1.Add(time.Hour))
+	got, err := f.counts.BucketTotals(t.Context(), bucket, usageHour0, usageHour1.Add(time.Hour))
 	require.NoError(t, err)
 	return got
 }
@@ -244,10 +244,10 @@ func TestReportUsageStoresObjectCounts(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, ok.Warnings)
 	require.Equal(t, []usagestore.HourlyEgress{{Hour: usageHour0, Bytes: 10}}, f.stored(t, f.bucket))
-	require.Equal(t, []usagestore.HourlyHoldings{
+	require.Equal(t, []usagestore.HourlyTotals{
 		{Hour: usageHour0, Objects: &usagestore.Totals{Added: 5, Removed: 1}},
 		{Hour: usageHour1, Objects: &usagestore.Totals{Added: 8, Removed: 1}},
-	}, f.holdings(t, f.bucket))
+	}, f.totalsOf(t, f.bucket))
 
 	// An hour reported again keeps the largest of each total, and a report
 	// of objects alone is a whole report.
@@ -260,10 +260,10 @@ func TestReportUsageStoresObjectCounts(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, ok.Warnings)
 	}
-	require.Equal(t, []usagestore.HourlyHoldings{
+	require.Equal(t, []usagestore.HourlyTotals{
 		{Hour: usageHour0, Objects: &usagestore.Totals{Added: 5, Removed: 1}},
 		{Hour: usageHour1, Objects: &usagestore.Totals{Added: 9, Removed: 4}},
-	}, f.holdings(t, f.bucket))
+	}, f.totalsOf(t, f.bucket))
 }
 
 // A bucket whose counts are left out is warned about once, however many of
@@ -284,8 +284,8 @@ func TestReportUsageWarnsOnceForABucketItLeavesOut(t *testing.T) {
 	require.Len(t, ok.Warnings, 1)
 	require.Equal(t, usage.UnknownBucketWarningName, ok.Warnings[0].Name)
 	require.Equal(t, unknown, ok.Warnings[0].Space)
-	require.Empty(t, f.holdings(t, unknown))
-	require.Equal(t, []usagestore.HourlyHoldings{{Hour: usageHour0, Objects: &usagestore.Totals{Added: 1}}}, f.holdings(t, f.bucket))
+	require.Empty(t, f.totalsOf(t, unknown))
+	require.Equal(t, []usagestore.HourlyTotals{{Hour: usageHour0, Objects: &usagestore.Totals{Added: 1}}}, f.totalsOf(t, f.bucket))
 }
 
 // An emptied bucket's last changes are reported after it has been deleted.
@@ -300,7 +300,7 @@ func TestReportUsageAcceptsADeletedBucketsObjectCounts(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Empty(t, ok.Warnings)
-	require.Equal(t, []usagestore.HourlyHoldings{{Hour: usageHour0, Objects: &usagestore.Totals{Added: 5, Removed: 5}}}, f.holdings(t, f.bucket))
+	require.Equal(t, []usagestore.HourlyTotals{{Hour: usageHour0, Objects: &usagestore.Totals{Added: 5, Removed: 5}}}, f.totalsOf(t, f.bucket))
 }
 
 func TestReportUsageRefusesObjectCountsThatAreNotWellFormed(t *testing.T) {
@@ -324,7 +324,7 @@ func TestReportUsageRefusesObjectCountsThatAreNotWellFormed(t *testing.T) {
 		require.Nil(t, ok, name)
 		// None of a refused report is stored, its egress included.
 		require.Empty(t, f.stored(t, f.bucket), name)
-		require.Empty(t, f.holdings(t, f.bucket), name)
+		require.Empty(t, f.totalsOf(t, f.bucket), name)
 	}
 }
 
@@ -367,12 +367,12 @@ func TestReportUsageStoresStoredBytes(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, []usage.Warning{{Name: usage.UnknownBucketWarningName, Message: ok.Warnings[0].Message, Space: unknown}}, ok.Warnings)
-	require.Equal(t, []usagestore.HourlyHoldings{{
+	require.Equal(t, []usagestore.HourlyTotals{{
 		Hour:    usageHour0,
 		Objects: &usagestore.Totals{Added: 1},
 		Storage: &usagestore.Totals{Added: 6 << 20, Removed: 1 << 20},
-	}}, f.holdings(t, f.bucket))
-	require.Empty(t, f.holdings(t, unknown))
+	}}, f.totalsOf(t, f.bucket))
+	require.Empty(t, f.totalsOf(t, unknown))
 }
 
 func TestReportUsageRefusesStoredBytesThatAreNotWellFormed(t *testing.T) {
@@ -392,7 +392,7 @@ func TestReportUsageRefusesStoredBytesThatAreNotWellFormed(t *testing.T) {
 		require.ErrorIs(t, err, rpc.ErrInvalidUsageReport, name)
 		require.Nil(t, ok, name)
 		// None of a refused report is stored, its object counts included.
-		require.Empty(t, f.holdings(t, f.bucket), name)
+		require.Empty(t, f.totalsOf(t, f.bucket), name)
 	}
 }
 

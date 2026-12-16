@@ -409,9 +409,9 @@ func (s *Service) sample(ctx context.Context, issuer ucan.Issuer, space did.DID,
 	if len(samples) == 0 {
 		return samples, nil
 	}
-	hours, err := s.usage.BucketHoldings(ctx, space, from, samples[len(samples)-1].End)
+	hours, err := s.usage.BucketTotals(ctx, space, from, samples[len(samples)-1].End)
 	if err != nil {
-		return nil, fmt.Errorf("reading bucket holdings: %w", err)
+		return nil, fmt.Errorf("reading bucket totals: %w", err)
 	}
 	hold(samples, hours)
 	return samples, nil
@@ -421,7 +421,7 @@ func (s *Service) sample(ctx context.Context, issuer ucan.Issuer, space did.DID,
 // both ascending: a sample holds what the latest hour starting before its end
 // says. With no object totals by then it holds no objects, and with no
 // stored-bytes totals it keeps the upload service's reading.
-func hold(samples []Sample, hours []usagestore.HourlyHoldings) {
+func hold(samples []Sample, hours []usagestore.HourlyTotals) {
 	next := 0
 	for i := range samples {
 		for next < len(hours) && hours[next].Hour.Before(samples[i].End) {

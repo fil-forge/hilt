@@ -35,7 +35,7 @@ them. It exposes two APIs and talks to three external services:
   of the bytes each bucket has stored and removed, the sizes S3 lists for
   its versions and parts, which they serve as its bytes used
   (`pkg/store/usage`; the two are kept in separate tables and read
-  together, one query per bucket, by `BucketHoldings`). Until a bucket's
+  together, one query per bucket, by `BucketTotals`). Until a bucket's
   gateway first reports its stored bytes, bytes used is the upload
   service's reading, which lists no pieces of a coded body. Every count is
   a total that only grows and Hilt keeps the largest reported, so a report

@@ -197,9 +197,9 @@ func (s *Store) setTotals(ctx context.Context, table string, provider did.DID, c
 	return nil
 }
 
-// BucketHoldings reads both tables in one statement: each table's latest hour
+// BucketTotals reads both tables in one statement: each table's latest hour
 // starting before from and its hours in [from, to), joined on the hour.
-func (s *Store) BucketHoldings(ctx context.Context, bucket did.DID, from, to time.Time) ([]usage.HourlyHoldings, error) {
+func (s *Store) BucketTotals(ctx context.Context, bucket did.DID, from, to time.Time) ([]usage.HourlyTotals, error) {
 	// The first arm of each side is the latest hour starting before the
 	// range, which says what the bucket held as the range opened: one row,
 	// read from the end of the index, however long the bucket's history is.
@@ -224,10 +224,10 @@ func (s *Store) BucketHoldings(ctx context.Context, bucket did.DID, from, to tim
 		ORDER BY hour
 	`, bucket.String(), from.UTC(), to.UTC())
 	if err != nil {
-		return nil, fmt.Errorf("reading bucket holdings: %w", err)
+		return nil, fmt.Errorf("reading bucket totals: %w", err)
 	}
 	defer rows.Close()
-	out := []usage.HourlyHoldings{}
+	out := []usage.HourlyTotals{}
 	var objects, storage *usage.Totals
 	for rows.Next() {
 		var (
@@ -235,7 +235,7 @@ func (s *Store) BucketHoldings(ctx context.Context, bucket did.DID, from, to tim
 			oAdded, oRemoved, sAdded, sRemoved *int64
 		)
 		if err := rows.Scan(&hour, &oAdded, &oRemoved, &sAdded, &sRemoved); err != nil {
-			return nil, fmt.Errorf("scanning bucket holdings: %w", err)
+			return nil, fmt.Errorf("scanning bucket totals: %w", err)
 		}
 		// A side with no row this hour keeps its latest totals.
 		if oAdded != nil {
@@ -244,7 +244,7 @@ func (s *Store) BucketHoldings(ctx context.Context, bucket did.DID, from, to tim
 		if sAdded != nil {
 			storage = &usage.Totals{Added: uint64(*sAdded), Removed: uint64(*sRemoved)}
 		}
-		h := usage.HourlyHoldings{Hour: hour.UTC(), Objects: objects, Storage: storage}
+		h := usage.HourlyTotals{Hour: hour.UTC(), Objects: objects, Storage: storage}
 		// The two tables' latest hours before the range may differ: only the
 		// later, which carries both, opens the range.
 		if n := len(out); n > 0 && hour.Before(from) {
@@ -254,7 +254,7 @@ func (s *Store) BucketHoldings(ctx context.Context, bucket did.DID, from, to tim
 		out = append(out, h)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("reading bucket holdings: %w", err)
+		return nil, fmt.Errorf("reading bucket totals: %w", err)
 	}
 	return out, nil
 }

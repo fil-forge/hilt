@@ -114,10 +114,10 @@ func (t Totals) Held() uint64 {
 	return t.Added - t.Removed
 }
 
-// HourlyHoldings is what a bucket held as of one hour: its object totals and
+// HourlyTotals is a bucket's totals as of one hour: its object totals and
 // its stored-bytes totals. An hour reported for one and not the other carries
 // the other's latest totals.
-type HourlyHoldings struct {
+type HourlyTotals struct {
 	// Hour is the start of the hour, in UTC.
 	Hour time.Time
 	// Objects is the object totals reported for the hour, or for the latest
@@ -155,13 +155,13 @@ type Store interface {
 	// SetStorage stores the stored bytes a provider reported, as SetObjects
 	// stores object counts, a total exceeding [MaxBytes] being refused.
 	SetStorage(ctx context.Context, provider did.DID, counts []StorageCount) error
-	// BucketHoldings returns what is needed to say how many objects and
+	// BucketTotals returns what is needed to say how many objects and
 	// bytes a bucket held at any instant in (from, to]: the totals of the
 	// latest hour starting before from, if there is one, then those of each
 	// hour starting in [from, to), in ascending order. An hour in which the
 	// bucket did not change is absent, and the bucket held then what the hour
 	// before it says.
-	BucketHoldings(ctx context.Context, bucket did.DID, from, to time.Time) ([]HourlyHoldings, error)
+	BucketTotals(ctx context.Context, bucket did.DID, from, to time.Time) ([]HourlyTotals, error)
 }
 
 // Validate checks the counts of one report as [Store.SetEgress] states. The
