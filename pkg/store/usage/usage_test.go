@@ -229,9 +229,9 @@ func TestUsageStore(t *testing.T) {
 		require.NoError(t, s.SetObjects(t.Context(), provider, first))
 		// Repeating a report changes nothing.
 		require.NoError(t, s.SetObjects(t.Context(), provider, first))
-		got, err := s.BucketObjects(t.Context(), bucket, h0, h1)
+		got, err := s.BucketTotals(t.Context(), bucket, h0, h1)
 		require.NoError(t, err)
-		require.Equal(t, []usage.HourlyObjects{{Hour: h0, Added: 10, Removed: 4}}, got)
+		require.Equal(t, []usage.HourlyTotals{{Hour: h0, Objects: &usage.Totals{Added: 10, Removed: 4}}}, got)
 
 		// The hour goes on, and each total that grew takes the old one's place.
 		require.NoError(t, s.SetObjects(t.Context(), provider, []usage.ObjectCount{
@@ -247,11 +247,11 @@ func TestUsageStore(t *testing.T) {
 		require.NoError(t, s.SetObjects(t.Context(), provider, []usage.ObjectCount{
 			{Bucket: bucket, Tenant: tenantID, Hour: h1, Added: 2, Removed: 10},
 		}))
-		got, err = s.BucketObjects(t.Context(), bucket, h0, h2)
+		got, err = s.BucketTotals(t.Context(), bucket, h0, h2)
 		require.NoError(t, err)
-		require.Equal(t, []usage.HourlyObjects{
-			{Hour: h0, Added: 12, Removed: 9},
-			{Hour: h1, Added: 13, Removed: 10},
+		require.Equal(t, []usage.HourlyTotals{
+			{Hour: h0, Objects: &usage.Totals{Added: 12, Removed: 9}},
+			{Hour: h1, Objects: &usage.Totals{Added: 13, Removed: 10}},
 		}, got)
 	})
 
@@ -268,35 +268,35 @@ func TestUsageStore(t *testing.T) {
 		}))
 
 		// Only the latest of the hours before the range comes with it.
-		got, err := s.BucketObjects(t.Context(), bucket, h1, h2)
+		got, err := s.BucketTotals(t.Context(), bucket, h1, h2)
 		require.NoError(t, err)
-		require.Equal(t, []usage.HourlyObjects{
-			{Hour: h0, Added: 5, Removed: 1},
-			{Hour: h1, Added: 6, Removed: 1},
+		require.Equal(t, []usage.HourlyTotals{
+			{Hour: h0, Objects: &usage.Totals{Added: 5, Removed: 1}},
+			{Hour: h1, Objects: &usage.Totals{Added: 6, Removed: 1}},
 		}, got)
 
 		// A range in which the bucket did not change still says what it held.
-		got, err = s.BucketObjects(t.Context(), bucket, h0.Add(-2*time.Hour), h0.Add(-time.Hour))
+		got, err = s.BucketTotals(t.Context(), bucket, h0.Add(-2*time.Hour), h0.Add(-time.Hour))
 		require.NoError(t, err)
-		require.Equal(t, []usage.HourlyObjects{{Hour: long, Added: 1}}, got)
+		require.Equal(t, []usage.HourlyTotals{{Hour: long, Objects: &usage.Totals{Added: 1}}}, got)
 
 		// A range starting part way through an hour opens with that hour.
-		got, err = s.BucketObjects(t.Context(), bucket, h2.Add(time.Minute), h2.Add(time.Hour))
+		got, err = s.BucketTotals(t.Context(), bucket, h2.Add(time.Minute), h2.Add(time.Hour))
 		require.NoError(t, err)
-		require.Equal(t, []usage.HourlyObjects{{Hour: h2, Added: 9, Removed: 3}}, got)
+		require.Equal(t, []usage.HourlyTotals{{Hour: h2, Objects: &usage.Totals{Added: 9, Removed: 3}}}, got)
 
 		// A range ending part way through a second takes in the hour
 		// that starts on that second.
-		got, err = s.BucketObjects(t.Context(), bucket, h1, h2.Add(time.Millisecond))
+		got, err = s.BucketTotals(t.Context(), bucket, h1, h2.Add(time.Millisecond))
 		require.NoError(t, err)
-		require.Equal(t, []usage.HourlyObjects{
-			{Hour: h0, Added: 5, Removed: 1},
-			{Hour: h1, Added: 6, Removed: 1},
-			{Hour: h2, Added: 9, Removed: 3},
+		require.Equal(t, []usage.HourlyTotals{
+			{Hour: h0, Objects: &usage.Totals{Added: 5, Removed: 1}},
+			{Hour: h1, Objects: &usage.Totals{Added: 6, Removed: 1}},
+			{Hour: h2, Objects: &usage.Totals{Added: 9, Removed: 3}},
 		}, got)
 
 		// Nothing was reported before the bucket's first hour.
-		got, err = s.BucketObjects(t.Context(), bucket, long.Add(-2*time.Hour), long)
+		got, err = s.BucketTotals(t.Context(), bucket, long.Add(-2*time.Hour), long)
 		require.NoError(t, err)
 		require.Empty(t, got)
 	})
@@ -317,7 +317,7 @@ func TestUsageStore(t *testing.T) {
 		}
 		require.ErrorIs(t, s.SetObjects(t.Context(), did.Undef, []usage.ObjectCount{good}), store.ErrInvalidArgument)
 
-		got, err := s.BucketObjects(t.Context(), bucket, h0, h2)
+		got, err := s.BucketTotals(t.Context(), bucket, h0, h2)
 		require.NoError(t, err)
 		require.Empty(t, got)
 	})
@@ -329,13 +329,13 @@ func TestUsageStore(t *testing.T) {
 			{Bucket: bucket, Tenant: tenantID, Hour: h0, Added: usage.MaxObjects, Removed: usage.MaxObjects},
 			{Bucket: bucket, Tenant: tenantID, Hour: h1, Added: 1, Removed: 3},
 		}))
-		got, err := s.BucketObjects(t.Context(), bucket, h0, h2)
+		got, err := s.BucketTotals(t.Context(), bucket, h0, h2)
 		require.NoError(t, err)
 		require.Len(t, got, 2)
-		require.Zero(t, got[0].Held())
+		require.Zero(t, got[0].Objects.Held())
 		// More lost than gained is stored as reported and read as nothing held.
-		require.Equal(t, usage.HourlyObjects{Hour: h1, Added: 1, Removed: 3}, got[1])
-		require.Zero(t, got[1].Held())
+		require.Equal(t, usage.HourlyTotals{Hour: h1, Objects: &usage.Totals{Added: 1, Removed: 3}}, got[1])
+		require.Zero(t, got[1].Objects.Held())
 	})
 
 	t.Run("a tenant's object counts go when the tenant does", func(t *testing.T) {
@@ -346,12 +346,12 @@ func TestUsageStore(t *testing.T) {
 			{Bucket: kept, Tenant: other, Hour: h0, Added: 7},
 		}))
 		f.dropTenant(t, tenantID)
-		got, err := s.BucketObjects(t.Context(), bucket, h0, h1)
+		got, err := s.BucketTotals(t.Context(), bucket, h0, h1)
 		require.NoError(t, err)
 		require.Empty(t, got)
-		got, err = s.BucketObjects(t.Context(), kept, h0, h1)
+		got, err = s.BucketTotals(t.Context(), kept, h0, h1)
 		require.NoError(t, err)
-		require.Equal(t, []usage.HourlyObjects{{Hour: h0, Added: 7}}, got)
+		require.Equal(t, []usage.HourlyTotals{{Hour: h0, Objects: &usage.Totals{Added: 7}}}, got)
 	})
 
 	t.Run("an hour keeps the largest of each stored bytes total reported for it", func(t *testing.T) {
@@ -365,13 +365,13 @@ func TestUsageStore(t *testing.T) {
 			{Bucket: bucket, Tenant: tenantID, Hour: h0, Added: 4 << 20, Removed: 2 << 20},
 			{Bucket: bucket, Tenant: tenantID, Hour: h1, Added: 6 << 20, Removed: 2 << 20},
 		}))
-		got, err := s.BucketStorage(t.Context(), bucket, h1, h2)
+		got, err := s.BucketTotals(t.Context(), bucket, h1, h2)
 		require.NoError(t, err)
-		require.Equal(t, []usage.HourlyStorage{
-			{Hour: h0, Added: 5 << 20, Removed: 2 << 20},
-			{Hour: h1, Added: 6 << 20, Removed: 2 << 20},
+		require.Equal(t, []usage.HourlyTotals{
+			{Hour: h0, Storage: &usage.Totals{Added: 5 << 20, Removed: 2 << 20}},
+			{Hour: h1, Storage: &usage.Totals{Added: 6 << 20, Removed: 2 << 20}},
 		}, got, "the latest hour before the range opens it")
-		require.Equal(t, uint64(4<<20), got[1].Held(), "bytes held in the latest hour")
+		require.Equal(t, uint64(4<<20), got[1].Storage.Held(), "bytes held in the latest hour")
 	})
 
 	t.Run("refuses stored bytes it cannot store, and stores none of them", func(t *testing.T) {
@@ -390,7 +390,7 @@ func TestUsageStore(t *testing.T) {
 		}
 		require.ErrorIs(t, s.SetStorage(t.Context(), did.Undef, []usage.StorageCount{good}), store.ErrInvalidArgument)
 
-		got, err := s.BucketStorage(t.Context(), bucket, h0, h2)
+		got, err := s.BucketTotals(t.Context(), bucket, h0, h2)
 		require.NoError(t, err)
 		require.Empty(t, got)
 	})
@@ -399,13 +399,47 @@ func TestUsageStore(t *testing.T) {
 		provider, tenantID, bucket := f.seedProvider(t), f.seedTenant(t), testutil.RandomDID(t)
 		require.NoError(t, s.SetObjects(t.Context(), provider, []usage.ObjectCount{{Bucket: bucket, Tenant: tenantID, Hour: h0, Added: 3}}))
 		require.NoError(t, s.SetStorage(t.Context(), provider, []usage.StorageCount{{Bucket: bucket, Tenant: tenantID, Hour: h0, Added: 700}}))
-		objects, err := s.BucketObjects(t.Context(), bucket, h0, h1)
+		// An hour both tables hold is one row carrying both.
+		both, err := s.BucketTotals(t.Context(), bucket, h0, h1)
 		require.NoError(t, err)
-		require.Equal(t, []usage.HourlyObjects{{Hour: h0, Added: 3}}, objects)
+		require.Equal(t, []usage.HourlyTotals{
+			{Hour: h0, Objects: &usage.Totals{Added: 3}, Storage: &usage.Totals{Added: 700}},
+		}, both)
 
 		f.dropTenant(t, tenantID)
-		got, err := s.BucketStorage(t.Context(), bucket, h0, h1)
+		got, err := s.BucketTotals(t.Context(), bucket, h0, h1)
 		require.NoError(t, err)
 		require.Empty(t, got)
+	})
+
+	t.Run("an hour one table holds carries the other's latest totals", func(t *testing.T) {
+		provider, tenantID, bucket := f.seedProvider(t), f.seedTenant(t), testutil.RandomDID(t)
+		long := h0.Add(-90 * 24 * time.Hour)
+		require.NoError(t, s.SetObjects(t.Context(), provider, []usage.ObjectCount{
+			{Bucket: bucket, Tenant: tenantID, Hour: long, Added: 1},
+			{Bucket: bucket, Tenant: tenantID, Hour: h1, Added: 4},
+		}))
+		require.NoError(t, s.SetStorage(t.Context(), provider, []usage.StorageCount{
+			{Bucket: bucket, Tenant: tenantID, Hour: h0, Added: 100},
+			{Bucket: bucket, Tenant: tenantID, Hour: h2, Added: 300, Removed: 50},
+		}))
+
+		// The tables' latest hours before the range are at different hours,
+		// and the range opens with one row holding both.
+		got, err := s.BucketTotals(t.Context(), bucket, h1, h2.Add(time.Hour))
+		require.NoError(t, err)
+		require.Equal(t, []usage.HourlyTotals{
+			{Hour: h0, Objects: &usage.Totals{Added: 1}, Storage: &usage.Totals{Added: 100}},
+			{Hour: h1, Objects: &usage.Totals{Added: 4}, Storage: &usage.Totals{Added: 100}},
+			{Hour: h2, Objects: &usage.Totals{Added: 4}, Storage: &usage.Totals{Added: 300, Removed: 50}},
+		}, got)
+
+		// Before the first stored bytes, an hour has none.
+		got, err = s.BucketTotals(t.Context(), bucket, long.Add(time.Hour), h1)
+		require.NoError(t, err)
+		require.Equal(t, []usage.HourlyTotals{
+			{Hour: long, Objects: &usage.Totals{Added: 1}},
+			{Hour: h0, Objects: &usage.Totals{Added: 1}, Storage: &usage.Totals{Added: 100}},
+		}, got)
 	})
 }

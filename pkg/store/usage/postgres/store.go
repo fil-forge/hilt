@@ -142,30 +142,6 @@ func (s *Store) SetStorage(ctx context.Context, provider did.DID, counts []usage
 	return nil
 }
 
-func (s *Store) BucketObjects(ctx context.Context, bucket did.DID, from, to time.Time) ([]usage.HourlyObjects, error) {
-	rows, err := s.bucketTotals(ctx, "object_usage", bucket, from, to)
-	if err != nil {
-		return nil, fmt.Errorf("reading bucket objects: %w", err)
-	}
-	out := make([]usage.HourlyObjects, len(rows))
-	for i, r := range rows {
-		out[i] = usage.HourlyObjects{Hour: r.hour, Added: r.added, Removed: r.removed}
-	}
-	return out, nil
-}
-
-func (s *Store) BucketStorage(ctx context.Context, bucket did.DID, from, to time.Time) ([]usage.HourlyStorage, error) {
-	rows, err := s.bucketTotals(ctx, "storage_usage", bucket, from, to)
-	if err != nil {
-		return nil, fmt.Errorf("reading bucket stored bytes: %w", err)
-	}
-	out := make([]usage.HourlyStorage, len(rows))
-	for i, r := range rows {
-		out[i] = usage.HourlyStorage{Hour: r.hour, Added: r.added, Removed: r.removed}
-	}
-	return out, nil
-}
-
 // totals is one bucket's two totals as of one hour, object counts or stored
 // bytes alike.
 type totals struct {
@@ -221,38 +197,64 @@ func (s *Store) setTotals(ctx context.Context, table string, provider did.DID, c
 	return nil
 }
 
-// bucketTotals reads a bucket's totals from table: the latest hour starting
-// before from, then each hour starting in [from, to), ascending.
-func (s *Store) bucketTotals(ctx context.Context, table string, bucket did.DID, from, to time.Time) ([]totals, error) {
-	// The first arm is the latest hour starting before the range, which says
-	// what the bucket held as the range opened: one row, read from the end
-	// of the index, however long the bucket's history is.
-	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
-		(SELECT hour, added, removed FROM %[1]s
-			WHERE bucket_id = $1 AND hour < $2
-			ORDER BY hour DESC LIMIT 1)
-		UNION ALL
-		(SELECT hour, added, removed FROM %[1]s
-			WHERE bucket_id = $1 AND hour >= $2 AND hour < $3)
+// BucketTotals reads both tables in one statement: each table's latest hour
+// starting before from and its hours in [from, to), joined on the hour.
+func (s *Store) BucketTotals(ctx context.Context, bucket did.DID, from, to time.Time) ([]usage.HourlyTotals, error) {
+	// The first arm of each side is the latest hour starting before the
+	// range, which says what the bucket held as the range opened: one row,
+	// read from the end of the index, however long the bucket's history is.
+	rows, err := s.pool.Query(ctx, `
+		WITH o AS (
+			(SELECT hour, added, removed FROM object_usage
+				WHERE bucket_id = $1 AND hour < $2
+				ORDER BY hour DESC LIMIT 1)
+			UNION ALL
+			(SELECT hour, added, removed FROM object_usage
+				WHERE bucket_id = $1 AND hour >= $2 AND hour < $3)
+		), st AS (
+			(SELECT hour, added, removed FROM storage_usage
+				WHERE bucket_id = $1 AND hour < $2
+				ORDER BY hour DESC LIMIT 1)
+			UNION ALL
+			(SELECT hour, added, removed FROM storage_usage
+				WHERE bucket_id = $1 AND hour >= $2 AND hour < $3)
+		)
+		SELECT COALESCE(o.hour, st.hour) AS hour, o.added, o.removed, st.added, st.removed
+		FROM o FULL OUTER JOIN st ON o.hour = st.hour
 		ORDER BY hour
-	`, table), bucket.String(), from.UTC(), to.UTC())
+	`, bucket.String(), from.UTC(), to.UTC())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reading bucket totals: %w", err)
 	}
 	defer rows.Close()
-	out := []totals{}
+	out := []usage.HourlyTotals{}
+	var objects, storage *usage.Totals
 	for rows.Next() {
 		var (
-			hour           time.Time
-			added, removed int64
+			hour                               time.Time
+			oAdded, oRemoved, sAdded, sRemoved *int64
 		)
-		if err := rows.Scan(&hour, &added, &removed); err != nil {
-			return nil, fmt.Errorf("scanning: %w", err)
+		if err := rows.Scan(&hour, &oAdded, &oRemoved, &sAdded, &sRemoved); err != nil {
+			return nil, fmt.Errorf("scanning bucket totals: %w", err)
 		}
-		out = append(out, totals{hour: hour.UTC(), added: uint64(added), removed: uint64(removed)})
+		// A side with no row this hour keeps its latest totals.
+		if oAdded != nil {
+			objects = &usage.Totals{Added: uint64(*oAdded), Removed: uint64(*oRemoved)}
+		}
+		if sAdded != nil {
+			storage = &usage.Totals{Added: uint64(*sAdded), Removed: uint64(*sRemoved)}
+		}
+		h := usage.HourlyTotals{Hour: hour.UTC(), Objects: objects, Storage: storage}
+		// The two tables' latest hours before the range may differ: only the
+		// later, which carries both, opens the range.
+		if n := len(out); n > 0 && hour.Before(from) {
+			out[n-1] = h
+			continue
+		}
+		out = append(out, h)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reading bucket totals: %w", err)
 	}
 	return out, nil
 }

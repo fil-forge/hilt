@@ -6,10 +6,9 @@
 // per space. A bucket is a space, so a bucket's series is one call; a
 // tenant's is the sum of its buckets'. Egress, object counts and bytes stored
 // come from the counts the gateways report, which this service stores itself
-// (see pkg/store/usage); before a bucket's gateway first reports its bytes
-// stored, they are the upload service's. It returns the known errors in errors.go so handlers can map
-// them to HTTP responses; unexpected failures are returned wrapped for the
-// handler to log.
+// (see pkg/store/usage). It returns the known errors in errors.go so handlers
+// can map them to HTTP responses; unexpected failures are returned wrapped
+// for the handler to log.
 package metrics
 
 import (
@@ -59,8 +58,8 @@ type Sample struct {
 	// End is the instant the bucket closes.
 	End time.Time
 	// BytesStored is the bytes held as of End: the sizes of the objects and
-	// parts the gateway last reported for an hour starting before End, or the
-	// upload service's reading when it had reported none.
+	// parts the gateway last reported for an hour starting before End, and
+	// none when it had reported none.
 	BytesStored uint64
 	// BytesIngested is the bytes written during the bucket.
 	BytesIngested uint64
@@ -387,11 +386,10 @@ func egressSeries(hours []usagestore.HourlyEgress, from, end time.Time, window t
 // own proofs are the static set loaded from configuration and hold nothing about
 // a bucket, so the store has to be named per call.
 //
-// The upload service gives the grid and the bytes. The objects, and the
-// bytes stored once the gateway reports them, are laid onto that grid from
-// the gateway's reports. The upload service counts uploads
-// too, which the gateway does not register its objects as, so that count is
-// not read.
+// The upload service gives the grid and the bytes ingested. The objects and
+// the bytes stored are laid onto that grid from the gateway's reports. The
+// upload service's bytes stored list no pieces of a coded body, and its count
+// of uploads is not of the objects the gateway registers, so neither is read.
 func (s *Service) sample(ctx context.Context, issuer ucan.Issuer, space did.DID, from, to time.Time, window time.Duration) ([]Sample, error) {
 	ok, err := s.uploads.SampleUsage(ctx, space, from, to, window,
 		upload.WithIssuer(issuer), upload.WithProofs(s.delegations))
@@ -402,53 +400,39 @@ func (s *Service) sample(ctx context.Context, issuer ucan.Issuer, space did.DID,
 	for _, item := range ok.Samples {
 		samples = append(samples, Sample{
 			End:           time.Unix(item.Timestamp, 0).UTC(),
-			BytesStored:   item.BytesStored,
 			BytesIngested: item.BytesIngested,
 		})
 	}
 	if len(samples) == 0 {
 		return samples, nil
 	}
-	hours, err := s.usage.BucketObjects(ctx, space, from, samples[len(samples)-1].End)
+	hours, err := s.usage.BucketTotals(ctx, space, from, samples[len(samples)-1].End)
 	if err != nil {
-		return nil, fmt.Errorf("reading bucket objects: %w", err)
+		return nil, fmt.Errorf("reading bucket totals: %w", err)
 	}
-	holdObjects(samples, hours)
-	stored, err := s.usage.BucketStorage(ctx, space, from, samples[len(samples)-1].End)
-	if err != nil {
-		return nil, fmt.Errorf("reading bucket stored bytes: %w", err)
-	}
-	holdStorage(samples, stored)
+	hold(samples, hours)
 	return samples, nil
 }
 
-// holdStorage sets each sample's bytes stored from hourly totals, both
-// ascending, as holdObjects does, leaving the upload service's reading in a
-// sample with no hour starting before its end.
-func holdStorage(samples []Sample, hours []usagestore.HourlyStorage) {
+// hold sets each sample's object count and bytes stored from hourly totals,
+// both ascending: a sample holds what the latest hour starting before its end
+// says, and nothing of a kind with no totals reported by then.
+func hold(samples []Sample, hours []usagestore.HourlyTotals) {
 	next := 0
 	for i := range samples {
 		for next < len(hours) && hours[next].Hour.Before(samples[i].End) {
 			next++
 		}
-		if next > 0 {
-			samples[i].BytesStored = hours[next-1].Held()
+		if next == 0 {
+			continue
 		}
-	}
-}
-
-// holdObjects sets each sample's object count from hourly totals, both
-// ascending: a sample holds what the latest hour starting before its end
-// says, and nothing when there is no such hour.
-func holdObjects(samples []Sample, hours []usagestore.HourlyObjects) {
-	next := 0
-	var held uint64
-	for i := range samples {
-		for next < len(hours) && hours[next].Hour.Before(samples[i].End) {
-			held = hours[next].Held()
-			next++
+		h := hours[next-1]
+		if h.Objects != nil {
+			samples[i].ObjectCount = h.Objects.Held()
 		}
-		samples[i].ObjectCount = held
+		if h.Storage != nil {
+			samples[i].BytesStored = h.Storage.Held()
+		}
 	}
 }
 

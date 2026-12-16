@@ -118,6 +118,18 @@ func reportMetricsObjects(t *testing.T, d *metricsDeps, bucket did.DID, hour int
 	}))
 }
 
+// reportMetricsStorage stores a gateway's report that a bucket had stored the
+// given number of bytes, and removed none, as of the hour starting at the
+// Unix time given.
+func reportMetricsStorage(t *testing.T, d *metricsDeps, bucket did.DID, hour int64, added uint64) {
+	t.Helper()
+	owner, err := d.buckets.Owner(t.Context(), bucket)
+	require.NoError(t, err)
+	require.NoError(t, d.usage.SetStorage(t.Context(), owner.Provider, []usagestore.StorageCount{
+		{Bucket: bucket, Tenant: owner.Tenant, Hour: time.Unix(hour, 0).UTC(), Added: added},
+	}))
+}
+
 func decodeMetrics(t *testing.T, rec *httptest.ResponseRecorder) api.Metrics {
 	t.Helper()
 	var body api.Metrics
@@ -137,6 +149,9 @@ func TestGetBucketMetricsHandler(t *testing.T) {
 		// sample closes, and a third gained in the hour after.
 		reportMetricsObjects(t, d, ids[0], 1767225600-3600, 2)
 		reportMetricsObjects(t, d, ids[0], 1767225600, 3)
+		// The bytes used are what the gateway reported, not the upload
+		// service's reading.
+		reportMetricsStorage(t, d, ids[0], 1767225600-3600, 4096)
 		e := serve(api.NewGetBucketMetricsHandler(zap.NewNop(), d.service(t)))
 
 		rec := doRequest(t, e, http.MethodGet, metricsTarget("/tenants/tenant-1/buckets/bucket-a/metrics"), nil)
@@ -144,7 +159,7 @@ func TestGetBucketMetricsHandler(t *testing.T) {
 
 		body := decodeMetrics(t, rec)
 		require.Len(t, body.Storage.Samples, 2)
-		require.Equal(t, uint64(1024), body.Storage.Samples[0].BytesUsed)
+		require.Equal(t, uint64(4096), body.Storage.Samples[0].BytesUsed)
 		// The object count is the upload count the service reports.
 		require.Equal(t, uint64(2), body.Storage.Samples[0].ObjectCount)
 		require.Equal(t, uint64(3), body.Storage.Samples[1].ObjectCount)
@@ -223,6 +238,8 @@ func TestGetTenantMetricsHandler(t *testing.T) {
 		}
 		reportMetricsObjects(t, d, ids[0], 1767225600-3600, 1)
 		reportMetricsObjects(t, d, ids[1], 1767225600-3600, 2)
+		reportMetricsStorage(t, d, ids[0], 1767225600-3600, 3000)
+		reportMetricsStorage(t, d, ids[1], 1767225600-3600, 600)
 		e := serve(api.NewGetTenantMetricsHandler(zap.NewNop(), d.service(t)))
 
 		rec := doRequest(t, e, http.MethodGet, metricsTarget("/tenants/tenant-1/metrics"), nil)
@@ -231,7 +248,7 @@ func TestGetTenantMetricsHandler(t *testing.T) {
 		body := decodeMetrics(t, rec)
 		// One grid, so the two buckets fold into one sample carrying both.
 		require.Len(t, body.Storage.Samples, 1)
-		require.Equal(t, uint64(1500), body.Storage.Samples[0].BytesUsed)
+		require.Equal(t, uint64(3600), body.Storage.Samples[0].BytesUsed)
 		require.Equal(t, uint64(3), body.Storage.Samples[0].ObjectCount)
 		require.Len(t, body.Ingress.Samples, 1)
 		require.Equal(t, uint64(15), body.Ingress.Samples[0].BytesIngested)
