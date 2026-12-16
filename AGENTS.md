@@ -35,14 +35,13 @@ them. It exposes two APIs and talks to three external services:
   of the bytes each bucket has stored and removed, the sizes S3 lists for
   its versions and parts, which they serve as its bytes used
   (`pkg/store/usage`; the two are kept in separate tables and read
-  together, one query per bucket, by `BucketTotals`). Until a bucket's
-  gateway first reports its stored bytes, bytes used is the upload
-  service's reading, which lists no pieces of a coded body. Every count is
-  a total that only grows and Hilt keeps the largest reported, so a report
-  is safe to repeat or to deliver late. A
-  bucket holds the objects it has gained less those it has lost, read from
-  the latest hour reported; the upload service's count of uploads is not
-  read. Counts for a bucket
+  together, one query per bucket, by `BucketTotals`). A bucket whose
+  gateway has not reported its stored bytes uses none. Every count is a
+  total that only grows and Hilt keeps the largest reported, so a report is
+  safe to repeat or to deliver late. A bucket holds the objects it has
+  gained less those it has lost, read from the latest hour reported; the
+  upload service's count of uploads and its bytes stored, which list no
+  pieces of a coded body, are not read. Counts for a bucket
   Hilt never knew, or one another provider serves, are left out and come
   back as a named warning beside the result rather than failing the report; a deleted bucket's are kept,
   attributed through `bucket.Store.Owner`, which outlives the bucket.

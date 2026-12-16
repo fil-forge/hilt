@@ -134,7 +134,7 @@ func TestSampleUsesThePersistedProofChain(t *testing.T) {
 	samples, err := svc.Bucket(t.Context(), "tenant-1", "bucket-a", from, from.Add(time.Hour), time.Hour)
 	require.NoError(t, err)
 	require.Len(t, samples, 1)
-	require.Equal(t, uint64(1024), samples[0].BytesStored)
+	require.Equal(t, uint64(512), samples[0].BytesIngested)
 	require.Equal(t, uint64(3), samples[0].ObjectCount)
 	require.Equal(t, []did.DID{bucketID}, seen.subjects)
 }
@@ -252,13 +252,15 @@ func TestTenantSumsOnlyInstantsEveryBucketReported(t *testing.T) {
 
 	reportObjects(t, seen, bucketA, from, 1, 0)
 	reportObjects(t, seen, bucketB, from, 12, 2)
+	reportStorage(t, seen, bucketA, from, 7, 0)
+	reportStorage(t, seen, bucketB, from, 70, 0)
 
 	samples, err := svc.Tenant(t.Context(), "tenant-1", from, now, time.Hour)
 	require.NoError(t, err)
 
 	require.Len(t, samples, 1, "only the instant both buckets reported is reportable")
 	require.Equal(t, aligned, samples[0].End.Unix())
-	require.Equal(t, uint64(1100), samples[0].BytesStored)
+	require.Equal(t, uint64(77), samples[0].BytesStored)
 	require.Equal(t, uint64(110), samples[0].BytesIngested)
 	require.Equal(t, uint64(11), samples[0].ObjectCount)
 }
@@ -283,13 +285,17 @@ func TestTenantSumsAlignedRunsWhole(t *testing.T) {
 	reportObjects(t, seen, bucketA, from.Add(time.Hour), 3, 1)
 	reportObjects(t, seen, bucketB, from, 10, 0)
 	reportObjects(t, seen, bucketB, from.Add(time.Hour), 25, 5)
+	reportStorage(t, seen, bucketA, from, 5, 0)
+	reportStorage(t, seen, bucketA, from.Add(time.Hour), 6, 0)
+	reportStorage(t, seen, bucketB, from, 50, 0)
+	reportStorage(t, seen, bucketB, from.Add(time.Hour), 60, 0)
 
 	samples, err := svc.Tenant(t.Context(), "tenant-1", from, now, time.Hour)
 	require.NoError(t, err)
 
 	require.Len(t, samples, 2)
-	require.Equal(t, uint64(1100), samples[0].BytesStored)
-	require.Equal(t, uint64(2200), samples[1].BytesStored)
+	require.Equal(t, uint64(55), samples[0].BytesStored)
+	require.Equal(t, uint64(66), samples[1].BytesStored)
 	require.Equal(t, uint64(11), samples[0].ObjectCount)
 	require.Equal(t, uint64(22), samples[1].ObjectCount)
 }
@@ -340,16 +346,16 @@ func TestObjectCountComesFromTheGatewaysReports(t *testing.T) {
 	require.Equal(t, []uint64{4, 4, 7, 0, 8}, got)
 }
 
-// A bucket no gateway has reported on holds no objects, whatever the upload
-// service counts.
-func TestObjectCountIsZeroWithoutAReport(t *testing.T) {
+// A bucket no gateway has reported on holds no objects and no bytes, whatever
+// the upload service counts.
+func TestObjectsAndBytesStoredAreZeroWithoutAReport(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	svc, _, _, _ := setup(t, metricssvc.WithClock(func() time.Time { return now }))
 
 	samples, err := svc.Bucket(t.Context(), "tenant-1", "bucket-a", now.Add(-time.Hour), now, time.Hour)
 	require.NoError(t, err)
 	require.Len(t, samples, 1)
-	require.Equal(t, uint64(1024), samples[0].BytesStored)
+	require.Zero(t, samples[0].BytesStored)
 	require.Zero(t, samples[0].ObjectCount)
 }
 
@@ -365,9 +371,9 @@ func reportStorage(t *testing.T, seen *sampled, bucket did.DID, hour time.Time, 
 }
 
 // A bucket's bytes stored are what its gateway reported, held from the hour
-// of each report until the next. Before the gateway first reported them,
-// they are the upload service's.
-func TestBytesStoredComeFromTheGatewaysReportsOnceItSendsThem(t *testing.T) {
+// of each report until the next, and none before its first report. The upload
+// service's reading is never read.
+func TestBytesStoredComeFromTheGatewaysReports(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 30, 0, 0, time.UTC)
 	svc, bucketA, _, seen := setup(t, metricssvc.WithClock(func() time.Time { return now }))
 	from := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
@@ -391,7 +397,7 @@ func TestBytesStoredComeFromTheGatewaysReportsOnceItSendsThem(t *testing.T) {
 	for _, s := range samples {
 		got = append(got, s.BytesStored)
 	}
-	require.Equal(t, []uint64{777, 777, 4000, 0, 3000}, got)
+	require.Equal(t, []uint64{0, 0, 4000, 0, 3000}, got)
 }
 
 // Objects and bytes stored reported in different hours are each held from
@@ -420,5 +426,5 @@ func TestObjectsAndBytesStoredReportedInDifferentHours(t *testing.T) {
 		stored = append(stored, s.BytesStored)
 	}
 	require.Equal(t, []uint64{3, 3, 3, 7, 7}, objects)
-	require.Equal(t, []uint64{777, 777, 4000, 4000, 4000}, stored)
+	require.Equal(t, []uint64{0, 0, 4000, 4000, 4000}, stored)
 }
