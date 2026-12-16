@@ -79,25 +79,6 @@ type ObjectCount struct {
 // MaxObjects is the largest total the store holds for an object count.
 const MaxObjects uint64 = math.MaxInt64
 
-// HourlyObjects is the objects a bucket had gained and lost as of one hour.
-type HourlyObjects struct {
-	// Hour is the start of the hour, in UTC.
-	Hour time.Time
-	// Added is the objects the bucket had ever gained.
-	Added uint64
-	// Removed is the objects the bucket had ever lost.
-	Removed uint64
-}
-
-// Held returns the objects the bucket held: those gained less those lost, and
-// none when more are recorded lost than gained.
-func (h HourlyObjects) Held() uint64 {
-	if h.Removed >= h.Added {
-		return 0
-	}
-	return h.Added - h.Removed
-}
-
 // StorageCount is the bytes one bucket has stored and removed over its life,
 // as of one hour.
 type StorageCount struct {
@@ -115,23 +96,37 @@ type StorageCount struct {
 	Removed uint64
 }
 
-// HourlyStorage is the bytes a bucket had stored and removed as of one hour.
-type HourlyStorage struct {
-	// Hour is the start of the hour, in UTC.
-	Hour time.Time
-	// Added is the bytes the bucket had ever stored.
+// Totals is what a bucket has gained and lost over its life as of one hour:
+// objects, or the bytes of its versions and parts.
+type Totals struct {
+	// Added is what the bucket had ever gained.
 	Added uint64
-	// Removed is the bytes the bucket had ever removed.
+	// Removed is what the bucket had ever lost.
 	Removed uint64
 }
 
-// Held returns the bytes the bucket held: those stored less those removed,
-// and none when more are recorded removed than stored.
-func (h HourlyStorage) Held() uint64 {
-	if h.Removed >= h.Added {
+// Held returns what the bucket held: what it gained less what it lost, and
+// nothing when more is recorded lost than gained.
+func (t Totals) Held() uint64 {
+	if t.Removed >= t.Added {
 		return 0
 	}
-	return h.Added - h.Removed
+	return t.Added - t.Removed
+}
+
+// HourlyHoldings is what a bucket held as of one hour: its object totals and
+// its stored-bytes totals. An hour reported for one and not the other carries
+// the other's latest totals.
+type HourlyHoldings struct {
+	// Hour is the start of the hour, in UTC.
+	Hour time.Time
+	// Objects is the object totals reported for the hour, or for the latest
+	// hour before it. Nil when none were reported for it or any hour before.
+	Objects *Totals
+	// Storage is the stored-bytes totals reported for the hour, or for the
+	// latest hour before it. Nil when none were reported for it or any hour
+	// before.
+	Storage *Totals
 }
 
 type Store interface {
@@ -157,19 +152,16 @@ type Store interface {
 	// tenant is undef, an hour is not a whole hour, a total exceeds
 	// [MaxObjects], or a bucket and hour appear twice.
 	SetObjects(ctx context.Context, provider did.DID, counts []ObjectCount) error
-	// BucketObjects returns what is needed to say how many objects a bucket
-	// held at any instant in (from, to]: the totals of the latest hour
-	// starting before from, if there is one, then those of each hour
-	// starting in [from, to), in ascending order. An hour in which the
-	// bucket did not change is absent, and the bucket held then what the
-	// hour before it says.
-	BucketObjects(ctx context.Context, bucket did.DID, from, to time.Time) ([]HourlyObjects, error)
 	// SetStorage stores the stored bytes a provider reported, as SetObjects
 	// stores object counts, a total exceeding [MaxBytes] being refused.
 	SetStorage(ctx context.Context, provider did.DID, counts []StorageCount) error
-	// BucketStorage returns what is needed to say how many bytes a bucket
-	// held at any instant in (from, to], as BucketObjects does for objects.
-	BucketStorage(ctx context.Context, bucket did.DID, from, to time.Time) ([]HourlyStorage, error)
+	// BucketHoldings returns what is needed to say how many objects and
+	// bytes a bucket held at any instant in (from, to]: the totals of the
+	// latest hour starting before from, if there is one, then those of each
+	// hour starting in [from, to), in ascending order. An hour in which the
+	// bucket did not change is absent, and the bucket held then what the hour
+	// before it says.
+	BucketHoldings(ctx context.Context, bucket did.DID, from, to time.Time) ([]HourlyHoldings, error)
 }
 
 // Validate checks the counts of one report as [Store.SetEgress] states. The

@@ -393,3 +393,32 @@ func TestBytesStoredComeFromTheGatewaysReportsOnceItSendsThem(t *testing.T) {
 	}
 	require.Equal(t, []uint64{777, 777, 4000, 0, 3000}, got)
 }
+
+// Objects and bytes stored reported in different hours are each held from
+// their own report: an hour reporting one does not reset the other.
+func TestObjectsAndBytesStoredReportedInDifferentHours(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 30, 0, 0, time.UTC)
+	svc, bucketA, _, seen := setup(t, metricssvc.WithClock(func() time.Time { return now }))
+	from := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	hour := func(h int) time.Time { return time.Date(2026, 1, 1, h, 0, 0, 0, time.UTC) }
+
+	items := []metricscmds.SampleItem{}
+	for _, end := range []time.Time{hour(9), hour(10), hour(11), hour(12), now} {
+		items = append(items, metricscmds.SampleItem{Timestamp: end.Unix(), BytesStored: 777})
+	}
+	seen.series[bucketA] = items
+
+	reportObjects(t, seen, bucketA, hour(8), 3, 0)
+	reportStorage(t, seen, bucketA, hour(10), 5000, 1000)
+	reportObjects(t, seen, bucketA, hour(11), 9, 2)
+
+	samples, err := svc.Bucket(t.Context(), "tenant-1", "bucket-a", from, now, time.Hour)
+	require.NoError(t, err)
+	objects, stored := []uint64{}, []uint64{}
+	for _, s := range samples {
+		objects = append(objects, s.ObjectCount)
+		stored = append(stored, s.BytesStored)
+	}
+	require.Equal(t, []uint64{3, 3, 3, 7, 7}, objects)
+	require.Equal(t, []uint64{777, 777, 4000, 4000, 4000}, stored)
+}

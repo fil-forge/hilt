@@ -409,46 +409,34 @@ func (s *Service) sample(ctx context.Context, issuer ucan.Issuer, space did.DID,
 	if len(samples) == 0 {
 		return samples, nil
 	}
-	hours, err := s.usage.BucketObjects(ctx, space, from, samples[len(samples)-1].End)
+	hours, err := s.usage.BucketHoldings(ctx, space, from, samples[len(samples)-1].End)
 	if err != nil {
-		return nil, fmt.Errorf("reading bucket objects: %w", err)
+		return nil, fmt.Errorf("reading bucket holdings: %w", err)
 	}
-	holdObjects(samples, hours)
-	stored, err := s.usage.BucketStorage(ctx, space, from, samples[len(samples)-1].End)
-	if err != nil {
-		return nil, fmt.Errorf("reading bucket stored bytes: %w", err)
-	}
-	holdStorage(samples, stored)
+	hold(samples, hours)
 	return samples, nil
 }
 
-// holdStorage sets each sample's bytes stored from hourly totals, both
-// ascending, as holdObjects does, leaving the upload service's reading in a
-// sample with no hour starting before its end.
-func holdStorage(samples []Sample, hours []usagestore.HourlyStorage) {
+// hold sets each sample's object count and bytes stored from hourly totals,
+// both ascending: a sample holds what the latest hour starting before its end
+// says. With no object totals by then it holds no objects, and with no
+// stored-bytes totals it keeps the upload service's reading.
+func hold(samples []Sample, hours []usagestore.HourlyHoldings) {
 	next := 0
 	for i := range samples {
 		for next < len(hours) && hours[next].Hour.Before(samples[i].End) {
 			next++
 		}
-		if next > 0 {
-			samples[i].BytesStored = hours[next-1].Held()
+		if next == 0 {
+			continue
 		}
-	}
-}
-
-// holdObjects sets each sample's object count from hourly totals, both
-// ascending: a sample holds what the latest hour starting before its end
-// says, and nothing when there is no such hour.
-func holdObjects(samples []Sample, hours []usagestore.HourlyObjects) {
-	next := 0
-	var held uint64
-	for i := range samples {
-		for next < len(hours) && hours[next].Hour.Before(samples[i].End) {
-			held = hours[next].Held()
-			next++
+		h := hours[next-1]
+		if h.Objects != nil {
+			samples[i].ObjectCount = h.Objects.Held()
 		}
-		samples[i].ObjectCount = held
+		if h.Storage != nil {
+			samples[i].BytesStored = h.Storage.Held()
+		}
 	}
 }
 
