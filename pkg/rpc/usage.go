@@ -94,7 +94,7 @@ func ReportUsage(ctx context.Context, log *zap.Logger, buckets BucketOwners, cou
 	for _, space := range args.Objects {
 		total += len(space.Hours)
 	}
-	for _, space := range args.Stored {
+	for _, space := range args.Storage {
 		total += len(space.Hours)
 	}
 	if total > MaxReportCounts {
@@ -120,7 +120,7 @@ func ReportUsage(ctx context.Context, log *zap.Logger, buckets BucketOwners, cou
 		return nil, fmt.Errorf("%w: %w", ErrInvalidUsageReport, err)
 	}
 	allStored := make([]usagestore.StoredCount, 0, total)
-	for _, space := range args.Stored {
+	for _, space := range args.Storage {
 		for _, h := range space.Hours {
 			allStored = append(allStored, usagestore.StoredCount{Bucket: space.Space, Hour: time.Unix(h.Hour, 0).UTC(), Added: h.Added, Removed: h.Removed})
 		}
